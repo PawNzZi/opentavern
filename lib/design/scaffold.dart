@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'glass.dart';
+import 'system_ui.dart';
 import 'theme.dart';
 
 class TavernRootScope extends InheritedWidget {
@@ -32,9 +33,18 @@ class TavernScaffold extends StatelessWidget {
   final double intensity;
   final bool resizeToAvoidBottomInset;
 
+  /// 避免每次 build 都向原生层重复下发状态栏样式。
+  static bool? _appliedDark;
+
   @override
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
+    // AnnotatedRegion 在某些 iOS/原生 TabBar 组合下不生效，这里再直接
+    // 下发一次状态栏图标亮度作为兜底。
+    if (_appliedDark != p.isDark) {
+      _appliedDark = p.isDark;
+      applyTavernSystemUi(p.isDark);
+    }
     final isNested = TavernRootScope.of(context);
     final content = bottomNavigation != null
         ? TavernRootScope(enabled: true, child: child)

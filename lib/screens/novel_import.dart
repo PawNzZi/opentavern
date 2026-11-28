@@ -10,6 +10,7 @@ import '../core/lore_io.dart';
 import '../core/models.dart';
 import '../core/novel/generator.dart';
 import '../core/novel/job_store.dart';
+import '../core/novel/log_order.dart';
 import '../core/novel/novel_controller.dart';
 import '../core/novel/novel_types.dart';
 import '../core/novel/publish.dart';
@@ -78,6 +79,7 @@ class _NovelImportPageState extends State<NovelImportPage> {
 
   List<NovelJobSummary> _jobs = const [];
   bool _saving = false;
+  final _logScroll = ScrollController();
 
   @override
   void initState() {
@@ -90,11 +92,18 @@ class _NovelImportPageState extends State<NovelImportPage> {
   void dispose() {
     _gen.removeListener(_onGen);
     _extra.dispose();
+    _logScroll.dispose();
     super.dispose();
   }
 
   void _onGen() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    // 日志改成按章节排序后，最新进度在底部；自动跟到底部。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_logScroll.hasClients) return;
+      _logScroll.jumpTo(_logScroll.position.maxScrollExtent);
+    });
   }
 
   Future<void> _loadJobs() async {
@@ -1024,15 +1033,36 @@ class _NovelImportPageState extends State<NovelImportPage> {
             children: [
               const Spacer(),
               trailing,
-              const SizedBox(width: 14),
-              Pressable(
+              const SizedBox(width: 8),
+              GlassCircleButton(
+                icon: Icons.delete_outline_rounded,
+                size: 30,
+                iconSize: 15,
+                blur: 0,
                 onTap: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('删除历史任务'),
+                      content: Text('确定删除「${job.fileName}」的生成记录？'),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(ctx).pop(false),
+                          child: const Text('取消'),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.of(ctx).pop(true),
+                          child: const Text('删除'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
                   await _gen.deleteJob(job.id);
                   await _loadJobs();
                 },
-                child: Icon(Icons.delete_outline_rounded,
-                    size: 16, color: p.danger),
               ),
+              const SizedBox(width: 14),
             ],
           ),
         ),
@@ -1276,24 +1306,31 @@ class _NovelImportPageState extends State<NovelImportPage> {
                   child: Text('等待输出…',
                       style: appText(11.5, FontWeight.w400, p.textTertiary)),
                 )
-              : ListView.builder(
-                  reverse: true,
-                  padding: EdgeInsets.zero,
-                  physics: const BouncingScrollPhysics(),
-                  itemCount: pr.logs.length,
-                  itemBuilder: (_, i) {
-                    final line = pr.logs[pr.logs.length - 1 - i];
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        line,
-                        style: appText(
-                          10.5,
-                          FontWeight.w400,
-                          line.startsWith('✗') ? p.danger : p.textSecondary,
-                          height: 1.45,
-                        ),
-                      ),
+              : Builder(
+                  builder: (_) {
+                    final logs = orderNovelLogs(pr.logs);
+                    return ListView.builder(
+                      controller: _logScroll,
+                      padding: EdgeInsets.zero,
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: logs.length,
+                      itemBuilder: (_, i) {
+                        final line = logs[i];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            line,
+                            style: appText(
+                              10.5,
+                              FontWeight.w400,
+                              line.startsWith('✗')
+                                  ? p.danger
+                                  : p.textSecondary,
+                              height: 1.45,
+                            ),
+                          ),
+                        );
+                      },
                     );
                   },
                 ),

@@ -641,10 +641,12 @@ class _WorkerRun {
     }
 
     await waitIfPaused();
-    currentLabel = '生成配角世界书（${supporting.length} 人）';
     phaseFraction = .45;
+    currentLabel = '生成人物与世界书…';
     emit(force: true);
-    final castEntries = await generator.composeCastLore(
+    final l3Deadline = DateTime.now().add(const Duration(minutes: 15));
+    // 人物条目与世界设定互不依赖：同时跑两条流水线，缩短 L3 的挂钟时间。
+    final castFuture = generator.composeCastLore(
       supporting: supporting,
       evidence: evidence,
       charName: charProfile.name,
@@ -654,15 +656,16 @@ class _WorkerRun {
       worldSummary: worldSummary,
       detail: config.detail,
       extraInstruction: config.extraInstruction,
+      onProgress: (done, total) {
+        currentLabel = '人物条目 $done/$total';
+        phaseFraction = .45 + .25 * (done / total);
+        log('· 人物条目 $done/$total');
+        emit(force: true);
+      },
+      deadline: l3Deadline,
       shouldStop: () => shouldStop,
     );
-    log('✓ 人物世界书 ${castEntries.length} 条');
-
-    await waitIfPaused();
-    currentLabel = '生成世界设定条目';
-    phaseFraction = .8;
-    emit(force: true);
-    final worldEntries = await generator.composeLore(
+    final worldFuture = generator.composeLore(
       lore: lore,
       maxEntries: config.maxLoreEntries,
       worldSummary: worldSummary,
@@ -672,8 +675,21 @@ class _WorkerRun {
       userName: cast.user.name,
       evidence: loreEvidence,
       extraInstruction: config.extraInstruction,
+      onProgress: (done, total) {
+        currentLabel = '世界设定 $done/$total';
+        phaseFraction = .72 + .28 * (done / total);
+        log('· 世界设定 $done/$total');
+        emit(force: true);
+      },
+      deadline: l3Deadline,
       shouldStop: () => shouldStop,
     );
+    final castEntries = await castFuture;
+    log('✓ 人物世界书 ${castEntries.length} 条');
+    final worldEntries = await worldFuture;
+    if (DateTime.now().isAfter(l3Deadline)) {
+      log('· 世界书达到 15 分钟预算，已保留已生成条目');
+    }
     final overview = NovelGenerator.relationshipOverview(
       cast: cast,
       merged: characters,

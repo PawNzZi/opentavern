@@ -7,6 +7,7 @@ import 'package:native_liquid_glass/native_liquid_glass.dart';
 import 'core/store.dart';
 import 'design/glass.dart';
 import 'design/scaffold.dart';
+import 'design/system_ui.dart';
 import 'design/theme.dart';
 import 'screens/character.dart';
 import 'screens/chat.dart';
@@ -36,14 +37,12 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppStore.instance.init();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      systemNavigationBarColor: Colors.transparent,
-      systemNavigationBarDividerColor: Colors.transparent,
-      systemNavigationBarContrastEnforced: false,
-    ),
-  );
+  final settingMode = AppStore.instance.settings.themeMode;
+  final platformDark = WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+      Brightness.dark;
+  final dark = settingMode == 'dark' ||
+      (settingMode != 'light' && platformDark);
+  applyTavernSystemUi(dark);
   runApp(const TavernApp());
 }
 
@@ -129,17 +128,19 @@ class TavernApp extends StatelessWidget {
           );
         }
         return AnnotatedRegion<SystemUiOverlayStyle>(
-          value: (dark
-                  ? SystemUiOverlayStyle.light
-                  : SystemUiOverlayStyle.dark)
-              .copyWith(
-                statusBarColor: Colors.transparent,
-                systemNavigationBarColor: Colors.transparent,
-              ),
+          value: tavernSystemUiStyle(dark),
           child: content,
         );
       },
-      home: _screenFor(screen, params),
+      home: Builder(
+        builder: (context) {
+          final dark = Theme.of(context).brightness == Brightness.dark;
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: tavernSystemUiStyle(dark),
+            child: _screenFor(screen, params),
+          );
+        },
+      ),
         );
       },
     );

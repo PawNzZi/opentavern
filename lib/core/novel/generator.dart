@@ -514,7 +514,7 @@ class NovelGenerator {
           'role': 'user',
           'content': '书名：$title\n\n开篇原文：\n${_clip(openingExcerpt, 3000)}',
         },
-      ], shouldStop: shouldStop);
+      ], shouldStop: shouldStop, attempts: 2, timeout: const Duration(seconds: 90));
 
       final charRaw = json['char'] is Map
           ? Map<String, dynamic>.from(json['char'] as Map)
@@ -990,7 +990,12 @@ class NovelGenerator {
     ];
 
     try {
-      final json = await _callJson(messages, shouldStop: shouldStop);
+      final json = await _callJson(
+        messages,
+        shouldStop: shouldStop,
+        attempts: 2,
+        timeout: const Duration(seconds: 180),
+      );
       final description = (json['description'] ?? '').toString().trim();
       final firstMes = (json['first_mes'] ?? '').toString().trim();
       // 字段缺失/模型返回空壳时不要生成一张空卡：直接走本地档案兜底。
@@ -1060,6 +1065,8 @@ class NovelGenerator {
     required String worldSummary,
     NovelDetail detail = NovelDetail.detailed,
     String extraInstruction = '',
+    void Function(int done, int total)? onProgress,
+    DateTime? deadline,
     bool Function()? shouldStop,
   }) async {
     if (supporting.isEmpty) return const [];
@@ -1067,9 +1074,12 @@ class NovelGenerator {
     final batchSize = 2;
     final target = detailed ? '1000~1500 字' : '1000~1200 字';
     final minChars = 1000;
+    final totalBatches = (supporting.length + batchSize - 1) ~/ batchSize;
+    var batchesDone = 0;
     final results = <String, DraftLoreEntry>{};
 
     for (var start = 0; start < supporting.length; start += batchSize) {
+      if (deadline != null && DateTime.now().isAfter(deadline)) break;
       final end = (start + batchSize) > supporting.length
           ? supporting.length
           : start + batchSize;
@@ -1139,7 +1149,12 @@ class NovelGenerator {
       ];
 
       try {
-        final json = await _callJson(messages, shouldStop: shouldStop);
+        final json = await _callJson(
+          messages,
+          shouldStop: shouldStop,
+          attempts: 2,
+          timeout: const Duration(seconds: 180),
+        );
         final batchEntries = <String, DraftLoreEntry>{};
         for (final raw in (json['entries'] as List? ?? const [])) {
           if (raw is! Map) continue;
@@ -1189,17 +1204,25 @@ class NovelGenerator {
       }
       for (final entry in fallback.entries) {
         final existing = results[entry.key];
-        final minChars = detailed ? 300 : 150;
         if (existing == null || existing.content.length < minChars) {
           results[entry.key] = entry.value;
         }
       }
+      batchesDone++;
+      onProgress?.call(batchesDone, totalBatches);
     }
 
     final out = <DraftLoreEntry>[];
-    for (final s in supporting) {
-      final entry = results[_norm(s.name)];
-      if (entry != null) out.add(entry);
+    for (var i = 0; i < supporting.length; i++) {
+      final s = supporting[i];
+      out.add(
+        results[_norm(s.name)] ??
+            _castLoreFallback(
+              s,
+              evidence[s.name] ?? '',
+              order: 120 + i,
+            ),
+      );
     }
     return out;
   }
@@ -1265,7 +1288,7 @@ class NovelGenerator {
           'content': '【已有资料】\n${_clip(context, 4000)}\n\n'
               '【待扩写条目】\n$listing',
         },
-      ], shouldStop: shouldStop, attempts: 2);
+      ], shouldStop: shouldStop, attempts: 1, timeout: const Duration(seconds: 150));
       final updated = <String, String>{};
       for (final raw in (json['entries'] as List? ?? const [])) {
         if (raw is! Map) continue;
@@ -1299,6 +1322,8 @@ class NovelGenerator {
     String userName = '',
     Map<String, String> evidence = const {},
     String extraInstruction = '',
+    void Function(int done, int total)? onProgress,
+    DateTime? deadline,
     bool Function()? shouldStop,
   }) async {
     final picked = lore.take(maxEntries).toList();
@@ -1308,6 +1333,8 @@ class NovelGenerator {
     final minChars = 1000;
     // 按批成稿：一次让模型写几十条 × 1000 字会超出输出上限，JSON 被截断。
     final batchSize = 2;
+    final totalBatches = (picked.length + batchSize - 1) ~/ batchSize;
+    var batchesDone = 0;
     final out = <DraftLoreEntry>[];
 
     DraftLoreEntry fallbackFor(MergedLore l, int index) => DraftLoreEntry(
@@ -1327,6 +1354,7 @@ class NovelGenerator {
         );
 
     for (var start = 0; start < picked.length; start += batchSize) {
+      if (deadline != null && DateTime.now().isAfter(deadline)) break;
       if (out.length >= maxEntries) break;
       final end =
           (start + batchSize) > picked.length ? picked.length : start + batchSize;
@@ -1372,7 +1400,7 @@ class NovelGenerator {
                 '${plotSummary.trim().isEmpty ? '' : '剧情梗概：${_clip(plotSummary, 1000)}\n'}'
                 '\n$source',
           },
-        ], shouldStop: shouldStop);
+        ], shouldStop: shouldStop, attempts: 2, timeout: const Duration(seconds: 180));
         final entries = <DraftLoreEntry>[];
         for (final raw in (json['entries'] as List? ?? const [])) {
           if (raw is! Map) continue;
@@ -1419,6 +1447,14 @@ class NovelGenerator {
       } catch (_) {
         out.addAll(fallback);
       }
+      batchesDone++;
+      onProgress?.call(batchesDone, totalBatches);
+    }
+    // 超时/中断时也要保证每个设定都有一条兜底，不能整段消失。
+    final existing = out.map((e) => _norm(e.name)).toSet();
+    for (var i = 0; i < picked.length; i++) {
+      if (existing.contains(_norm(picked[i].topic))) continue;
+      out.add(fallbackFor(picked[i], i));
     }
     return out.take(maxEntries).toList();
   }
@@ -1433,6 +1469,7 @@ class NovelGenerator {
     List<Map<String, dynamic>> messages, {
     bool Function()? shouldStop,
     int attempts = 3,
+    Duration timeout = const Duration(seconds: 180),
   }) async {
     Object? lastError;
     var failures = 0;
@@ -1444,7 +1481,7 @@ class NovelGenerator {
       try {
         final buffer = StringBuffer();
         var usageReported = false;
-        await for (final chunk in _client.stream(
+        final stream = _client.stream(
           settings: _settings,
           messages: messages,
           onUsage: wantUsage
@@ -1454,7 +1491,8 @@ class NovelGenerator {
                 }
               : null,
           shouldAbort: shouldStop,
-        )) {
+        );
+        await for (final chunk in stream.timeout(timeout)) {
           if (shouldStop != null && shouldStop()) {
             throw const NovelStoppedException();
           }
