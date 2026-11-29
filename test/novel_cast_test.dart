@@ -475,8 +475,68 @@ void main() {
       expect(system2, contains('宁缺毋滥'));
     });
 
-    test('finalizeLore：上限是天花板，重复条目会被合并', () {
-      String long(String s) => List.filled(8, s).join();
+    test('世界书条目上限不是目标：模型少写就少出，不补齐', () async {
+      final reply = jsonEncode({
+        'entries': [
+          {
+            'name': '旧城',
+            'category': '地点',
+            'keys': ['旧城'],
+            'content': '旧城的城墙很高，冬季多雪。' * 20,
+          },
+        ],
+      });
+      final gen = NovelGenerator(
+        settings: _settings,
+        client: _FakeClient([reply]),
+      );
+      final out = await gen.composeLore(
+        lore: [
+          MergedLore(topic: '旧城', keys: {'旧城'}, contents: ['城墙很高']),
+          MergedLore(topic: '王都', keys: {'王都'}, contents: ['首都在北方']),
+          MergedLore(topic: '深渊', keys: {'深渊'}, contents: ['地底低语']),
+        ],
+        maxEntries: 10,
+        worldSummary: '',
+      );
+      // 上限 10，但模型只写了 1 条：绝不能补到 3 条去「凑满」。
+      expect(out.length, 1);
+      expect(out.single.name, '旧城');
+      expect(out.single.category, '地点');
+    });
+
+    test('人物条目上限不是目标：模型只写一个就只出一条', () async {
+      final reply = jsonEncode({
+        'entries': [
+          {
+            'name': '小姨',
+            'keys': ['小姨'],
+            'content': '她总是很温柔，说话轻，做事慢。' * 20,
+          },
+        ],
+      });
+      final gen = NovelGenerator(
+        settings: _settings,
+        client: _FakeClient([reply]),
+      );
+      final out = await gen.composeCastLore(
+        supporting: const [
+          SupportingCast(name: '小姨', importance: 4),
+          SupportingCast(name: '邻居', importance: 4),
+        ],
+        evidence: const {},
+        charName: '美母',
+        userName: '我',
+        title: 't',
+        plotSummary: '',
+        worldSummary: '',
+      );
+      expect(out.length, 1);
+      expect(out.single.name, '小姨');
+      expect(out.single.category, '人物');
+    });
+
+    test('finalizeLore：上限是天花板，重复条目会被合并', () {      String long(String s) => List.filled(8, s).join();
       // 三条内容高度相似 + 一条空泛条目：只应留下 1 条有效条目。
       final entries = [
         DraftLoreEntry(
