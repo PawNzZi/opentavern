@@ -135,6 +135,8 @@ Lorebook draftToLorebook(
           order: selected[i].order,
           position: selected[i].position,
           depth: selected[i].depth,
+          // 类别映射到 ST 的 group：世界书编辑器里能按类别分组查看/批量操作。
+          group: selected[i].category,
         ),
     ],
   );

@@ -568,14 +568,21 @@ class _WorkerRun {
       throw Exception('没有可用的角色档案，无法生成角色卡');
     }
 
-    final supporting = NovelGenerator.completeSupporting(
+    // 配角条目也要占用世界书额度：只保留重要度够的配角，且不超过用户设的
+    // 「人物条目上限」；出场一次的路人只在关系总览里出现，不单独成条。
+    final allSupporting = NovelGenerator.completeSupporting(
       cast: cast,
       merged: characters,
       limit: config.supportingLimit,
     );
+    final supporting = allSupporting
+        .where((s) => s.importance >= 3)
+        .take(config.supportingLimit)
+        .toList();
     cast = cast.copyWith(supporting: supporting);
     log('角色定位：{{char}} = ${charProfile.name} · '
-        '{{user}} = ${cast.user.name} · 配角 ${supporting.length} 人');
+        '{{user}} = ${cast.user.name} · 配角条目 ${supporting.length} 人'
+        '${allSupporting.length > supporting.length ? '（其余 ${allSupporting.length - supporting.length} 人只在关系总览中出现）' : ''}');
 
     // 证据包：按块回读原文，抓与角色/设定相关的上下文，避免成稿只有
     // 几句归并摘要。只读前 2 个块，章节缓存复用，内存恒定。
@@ -694,8 +701,26 @@ class _WorkerRun {
       cast: cast,
       merged: characters,
     );
-    final entries = <DraftLoreEntry>[overview, ...castEntries, ...worldEntries];
-    log('✓ 世界书 ${entries.length} 条');
+    // 上限是天花板不是目标：关系总览（常驻）优先，其余按质量裁剪。
+    // 两个上限各自生效（人物条目 / 世界设定），总上限 = 两者之和 + 总览；
+    // 条目不够就是不够，绝不为凑数保留重复/空泛条目。
+    final ceiling = 1 + config.supportingLimit + config.maxLoreEntries;
+    final mergedEntries = NovelGenerator.finalizeLore(
+      [
+        overview,
+        ...castEntries,
+        ...worldEntries,
+      ],
+      maxEntries: ceiling,
+    );
+    if (mergedEntries.length < castEntries.length + worldEntries.length) {
+      log('· 世界书去重/裁剪：'
+          '${castEntries.length + worldEntries.length + 1} → '
+          '${mergedEntries.length} 条');
+    }
+    final entries = mergedEntries;
+    log('✓ 世界书 ${entries.length} 条'
+        '${entries.length < ceiling ? '（未写满上限，按质量取舍）' : ''}');
 
     final bookName = _bookName(config.fileName);
     final result = GenResult(

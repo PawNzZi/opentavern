@@ -259,8 +259,37 @@ void main() {
       expect(again.entries.map((e) => e.id), book.entries.map((e) => e.id));
     });
 
-    test('empty bookName falls back to a sensible default', () {
+    test('条目类别映射到 ST 的 group，便于按类别查看', () {
       const result = GenResult(
+        bookName: '旧城世界书',
+        lore: [
+          DraftLoreEntry(
+            name: '青云城',
+            category: '地点',
+            keys: ['青云城'],
+            content: '雪山脚下的小城。',
+          ),
+          DraftLoreEntry(
+            name: '通行费',
+            category: '规则',
+            keys: ['通行费'],
+            content: '入城需缴纳通行费。',
+          ),
+          DraftLoreEntry(
+            name: '无类别',
+            keys: ['无'],
+            content: '没有类别也应能入库。',
+          ),
+        ],
+      );
+      final book = draftToLorebook(result, linkedCharacterName: '林晚');
+      expect(book.entries.length, 3);
+      expect(book.entries[0].group, '地点');
+      expect(book.entries[1].group, '规则');
+      expect(book.entries[2].group, '');
+    });
+
+    test('empty bookName falls back to a sensible default', () {      const result = GenResult(
         lore: [DraftLoreEntry(name: 'a', content: 'b')],
       );
       expect(

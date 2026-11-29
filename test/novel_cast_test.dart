@@ -438,7 +438,7 @@ void main() {
       expect(parsed.tags, contains('小说生成'));
     });
 
-    test('详细模式下世界书条目要求 1000 字以上', () async {
+    test('世界书条目按质量取舍：宁缺毋滥，不为了凑数注水', () async {
       final client = _FakeClient(['{"entries":[]}']);
       final gen = NovelGenerator(settings: _settings, client: client);
       await gen.composeLore(
@@ -450,8 +450,12 @@ void main() {
         detail: NovelDetail.detailed,
       );
       final system = client.calls.single.first['content'].toString();
-      expect(system, contains('1000~1300'));
-      expect(system, contains('不得低于 1000 字'));
+      expect(system, contains('500~800'));
+      expect(system, contains('宁缺毋滥'));
+      // 上限是天花板不是目标：必须允许少写。
+      expect(system, contains('可以少于'));
+      // 摘要里明确禁止跨类混杂。
+      expect(system, contains('不要把地点、规则'));
 
       final client2 = _FakeClient(['{"entries":[]}']);
       final gen2 = NovelGenerator(settings: _settings, client: client2);
@@ -466,8 +470,96 @@ void main() {
         detail: NovelDetail.detailed,
       );
       final system2 = client2.calls.single.first['content'].toString();
-      expect(system2, contains('1000~1500'));
-      expect(system2, contains('不得低于 1000 字'));
+      expect(system2, contains('400~700'));
+      expect(system2, contains('可以少于'));
+      expect(system2, contains('宁缺毋滥'));
+    });
+
+    test('finalizeLore：上限是天花板，重复条目会被合并', () {
+      String long(String s) => List.filled(8, s).join();
+      // 三条内容高度相似 + 一条空泛条目：只应留下 1 条有效条目。
+      final entries = [
+        DraftLoreEntry(
+          name: '旧城',
+          keys: const ['旧城'],
+          content: long('旧城的城墙很高，冬天会下雪，城门口有守卫。'),
+        ),
+        DraftLoreEntry(
+          name: '旧城',
+          keys: const ['旧城', '老城'],
+          content: long('旧城的城墙非常高，冬天会下雪，城门口常年有守卫。'),
+        ),
+        DraftLoreEntry(
+          name: '老城',
+          keys: const ['旧城'],
+          content: long('旧城的城墙很高，冬天会下雪。'),
+        ),
+        const DraftLoreEntry(name: '很短的条目', keys: ['x'], content: '略。'),
+      ];
+      final out = NovelGenerator.finalizeLore(entries, maxEntries: 10);
+      expect(out.length, 1);
+      expect(out.single.name, '旧城');
+      expect(out.single.keys, contains('老城'));
+      // 不为了凑上限而保留空泛条目。
+      expect(out.any((e) => e.name == '很短的条目'), false);
+    });
+
+    test('finalizeLore：同名不同类别加类别后缀区分', () {
+      String long(String s) => List.filled(8, s).join();
+      final out = NovelGenerator.finalizeLore(
+        [
+          DraftLoreEntry(
+            name: '青云城',
+            category: '地点',
+            keys: const ['青云城'],
+            content: long('青云城在雪山脚下，城墙很高，冬季多雪。'),
+          ),
+          DraftLoreEntry(
+            name: '青云城',
+            category: '规则',
+            keys: const ['青城'],
+            content: long('进入青云城需缴纳通行费，夜间宵禁，违者重罚。'),
+          ),
+        ],
+        maxEntries: 10,
+        // 这里只验证「类别区分」，不验证长度闸门，避免内容长度干扰断言。
+        minContent: 10,
+      );
+      expect(out.length, 2);
+      expect(out.map((e) => e.name), containsAll(['青云城（地点）', '青云城（规则）']));
+    });
+
+    test('mergeLore：同主题不同类别不会被糊成一条', () {
+      final merged = NovelGenerator.mergeLore([
+        const BlockExtraction(
+          blockId: 'c0',
+          chapterIndex: 0,
+          chapterTitle: '第一章',
+          lore: [
+            ExtractedLore(
+              topic: '青云城',
+              keys: ['青云城'],
+              content: '雪山脚下的小城。',
+              category: '地点',
+            ),
+          ],
+        ),
+        const BlockExtraction(
+          blockId: 'c1',
+          chapterIndex: 1,
+          chapterTitle: '第二章',
+          lore: [
+            ExtractedLore(
+              topic: '青云城',
+              keys: ['青云城'],
+              content: '入城需缴通行费。',
+              category: '规则',
+            ),
+          ],
+        ),
+      ]);
+      expect(merged.length, 2);
+      expect(merged.map((e) => e.category), containsAll(['地点', '规则']));
     });
 
     test('世界书 JSON 不会被误当成角色卡导入', () {

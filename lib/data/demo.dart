@@ -146,6 +146,13 @@ class DemoCharacter {
   /// this app (`parseCharacterBook`) can read the lorebook back from the PNG.
   /// Calling without [book] keeps the exact previous output shape.
   Map<String, dynamic> toCardJson({Lorebook? book}) {
+    // 角色级 {{user}} 人格的三条冗余通道：data.extensions（历史格式）、
+    // 顶层 extensions（V2 允许根级 extensions）、data.novel_user（结构化块）。
+    // 空值不写，避免污染空卡。
+    final hasPersonaName = personaNameOverride.trim().isNotEmpty;
+    final hasPersonaDescription =
+        personaDescriptionOverride.trim().isNotEmpty;
+    final hasPersona = hasPersonaName || hasPersonaDescription;
     final data = <String, dynamic>{
       'name': name,
       'description': description,
@@ -172,11 +179,16 @@ class DemoCharacter {
         'fav': favorite,
         'world': lorebook == '未绑定' ? '' : lorebook,
         // 单卡改编写入的角色级 {{user}} 人格；重新导入时还原。
-        if (personaNameOverride.trim().isNotEmpty)
-          'novel_user_name': personaNameOverride,
-        if (personaDescriptionOverride.trim().isNotEmpty)
+        if (hasPersonaName) 'novel_user_name': personaNameOverride,
+        if (hasPersonaDescription)
           'novel_user_description': personaDescriptionOverride,
       },
+      // 结构化块：名字/描述各自独立写入（可能只有一个存在）。
+      if (hasPersona)
+        'novel_user': <String, dynamic>{
+          if (hasPersonaName) 'name': personaNameOverride,
+          if (hasPersonaDescription) 'description': personaDescriptionOverride,
+        },
     };
     if (book != null) {
       data['character_book'] = _characterBookJson(book);
@@ -198,6 +210,14 @@ class DemoCharacter {
       'assets': const <Map<String, dynamic>>[],
       'group_only_greetings': const <String>[],
       'creation_date': DateTime.now().millisecondsSinceEpoch,
+      // 根级 extensions 冗余一份：V2 允许顶层 extensions，部分第三方工具
+      // 只保留这一层。同样只在 persona 非空时出现。
+      if (hasPersona)
+        'extensions': <String, dynamic>{
+          if (hasPersonaName) 'novel_user_name': personaNameOverride,
+          if (hasPersonaDescription)
+            'novel_user_description': personaDescriptionOverride,
+        },
       'data': data,
     };
   }
@@ -289,6 +309,27 @@ class DemoCharacter {
     final ext = data['extensions'] is Map
         ? Map<String, dynamic>.from(data['extensions'] as Map)
         : <String, dynamic>{};
+    // 冗余通道（读取优先级从高到低，name/description 各自独立回退）：
+    // 1) data.extensions（历史格式）；2) 根级 extensions；3) 结构化块
+    // data.novel_user = {name, description}；4) 扁平的 data.novel_user_name。
+    final rootExt = json['extensions'] is Map
+        ? Map<String, dynamic>.from(json['extensions'] as Map)
+        : <String, dynamic>{};
+    final novelUser = data['novel_user'] is Map
+        ? Map<String, dynamic>.from(data['novel_user'] as Map)
+        : <String, dynamic>{};
+    final personaName = _firstNonEmpty([
+      ext['novel_user_name'],
+      rootExt['novel_user_name'],
+      novelUser['name'],
+      data['novel_user_name'],
+    ]);
+    final personaDescription = _firstNonEmpty([
+      ext['novel_user_description'],
+      rootExt['novel_user_description'],
+      novelUser['description'],
+      data['novel_user_description'],
+    ]);
     String pick(String key) =>
         (data[key] ?? json[key] ?? '').toString();
     final name = pick('name').trim().isEmpty ? '未命名' : pick('name').trim();
@@ -326,9 +367,8 @@ class DemoCharacter {
       avatarBase64: avatarBase64,
       rawJson: json,
       createdAt: DateTime.now().millisecondsSinceEpoch,
-      personaNameOverride: (ext['novel_user_name'] ?? '').toString(),
-      personaDescriptionOverride:
-          (ext['novel_user_description'] ?? '').toString(),
+      personaNameOverride: personaName,
+      personaDescriptionOverride: personaDescription,
     );
   }
 }
@@ -1186,4 +1226,18 @@ List<String> _stringList(dynamic value) {
     for (final item in value)
       if (item != null) item.toString(),
   ];
+}
+
+/// Returns the first non-blank value among [candidates], or `''`.
+///
+/// Used by [DemoCharacter.fromCardJson] to read the redundant persona channels:
+/// a channel may be missing entirely, and the name/description channels fall
+/// back independently.
+String _firstNonEmpty(Iterable<dynamic> candidates) {
+  for (final candidate in candidates) {
+    if (candidate == null) continue;
+    final value = candidate.toString();
+    if (value.trim().isNotEmpty) return value;
+  }
+  return '';
 }

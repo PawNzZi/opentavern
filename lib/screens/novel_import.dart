@@ -881,7 +881,7 @@ class _NovelImportPageState extends State<NovelImportPage> {
           const Hairline(indent: 14),
           StepperRow(
             title: '人物条目上限',
-            subtitle: '重要配角按戏份写入世界书',
+            subtitle: '上限不是目标：只写重要配角，不够不补',
             value: '$_supportingLimit',
             onMinus: () => setState(
                 () => _supportingLimit = (_supportingLimit - 5).clamp(5, 60)),
@@ -891,7 +891,7 @@ class _NovelImportPageState extends State<NovelImportPage> {
           const Hairline(indent: 14),
           StepperRow(
             title: '世界设定条目上限',
-            subtitle: '地点/组织/规则等，不含人物条目',
+            subtitle: '上限不是目标：重复/空泛条目会被丢弃',
             value: '$_maxLore',
             onMinus: () =>
                 setState(() => _maxLore = (_maxLore - 10).clamp(5, 200)),
@@ -1387,13 +1387,91 @@ class _NovelImportPageState extends State<NovelImportPage> {
         const SizedBox(height: 10),
       ],
       const SizedBox(height: 6),
-      SectionLabel('世界书 · ${result.bookName}'),
+      SectionLabel(
+        '世界书 · ${result.bookName}',
+        trailing: Text(
+          '${result.lore.length} 条'
+          '${result.lore.length < 6 ? '（按质量取舍，未凑数）' : ''}',
+          style: appText(10.5, FontWeight.w400, p.textTertiary),
+        ),
+      ),
       const SizedBox(height: 8),
-      for (var i = 0; i < result.lore.length; i++) ...[
-        _loreTile(p, result, i),
-        const SizedBox(height: 8),
+      // 按类别分组显示：不同类型分开，避免一长串看不出结构。
+      ..._groupedLoreWidgets(p, result),
+    ];
+  }
+
+  /// 把条目按「类别」分组渲染：每组一个小标题，组内按原顺序。
+  List<Widget> _groupedLoreWidgets(AppPalette p, GenResult result) {
+    final order = <String>[];
+    final buckets = <String, List<int>>{};
+    for (var i = 0; i < result.lore.length; i++) {
+      final raw = result.lore[i].category.trim();
+      final key = raw.isEmpty ? '其他' : _categoryBucket(raw);
+      if (!buckets.containsKey(key)) {
+        buckets[key] = [];
+        order.add(key);
+      }
+      buckets[key]!.add(i);
+    }
+    // 常见类别的固定顺序，其余按出现顺序排在后面。
+    const preferred = ['人物', '地点', '组织', '物品', '规则', '时间线', '其他'];
+    order.sort((a, b) {
+      final ai = preferred.indexOf(a);
+      final bi = preferred.indexOf(b);
+      return (ai < 0 ? 99 : ai).compareTo(bi < 0 ? 99 : bi);
+    });
+    return [
+      for (final key in order) ...[
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 6, left: 2),
+          child: Row(
+            children: [
+              Container(
+                width: 3,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: p.amber.withValues(alpha: .7),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                key,
+                style: appText(11.5, FontWeight.w600, p.textSecondary),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '${buckets[key]!.length} 条',
+                style: appText(9.5, FontWeight.w400, p.textTertiary),
+              ),
+            ],
+          ),
+        ),
+        for (final i in buckets[key]!) ...[
+          _loreTile(p, result, i),
+          const SizedBox(height: 8),
+        ],
       ],
     ];
+  }
+
+  /// 类别归一到少量桶，和生成侧保持一致。
+  static String _categoryBucket(String raw) {
+    const groups = <String, List<String>>{
+      '地点': ['地点', '场景', '地方', '地理', '位置', '区域', '城市'],
+      '组织': ['组织', '势力', '门派', '集团', '公司', '机构', '家族'],
+      '物品': ['物品', '道具', '装备', '法宝', '武器'],
+      '规则': ['规则', '设定', '体系', '制度', '能力', '法术'],
+      '时间线': ['时间线', '时间', '事件', '历史', '纪年'],
+      '人物': ['人物', '角色', '关系'],
+    };
+    for (final entry in groups.entries) {
+      for (final word in entry.value) {
+        if (raw.contains(word)) return entry.key;
+      }
+    }
+    return '其他';
   }
 
   Widget _cardTile(AppPalette p, GenResult result, int index) {
@@ -1594,8 +1672,19 @@ class _NovelImportPageState extends State<NovelImportPage> {
                         style: appText(13, FontWeight.w600, p.textPrimary),
                       ),
                     ),
+                    if (entry.category.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: TagBadge(
+                          _categoryBucket(entry.category),
+                          color: p.sage,
+                        ),
+                      ),
                     if (entry.constant)
-                      TagBadge('常驻', color: p.amber),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: TagBadge('常驻', color: p.amber),
+                      ),
                   ],
                 ),
                 if (entry.keys.isNotEmpty) ...[
@@ -1761,6 +1850,10 @@ class _NovelImportPageState extends State<NovelImportPage> {
     var position = entry.position;
     var order = entry.order;
     var depth = entry.depth;
+    var category = entry.category.trim().isEmpty
+        ? _categoryBucket('')
+        : _categoryBucket(entry.category);
+    const categoryOptions = ['人物', '地点', '组织', '物品', '规则', '时间线', '其他'];
     final saved = await showTavernSheet<bool>(
       context,
       title: '编辑世界书条目',
@@ -1770,6 +1863,13 @@ class _NovelImportPageState extends State<NovelImportPage> {
         builder: (context, setSheet) => Column(
           children: [
             _editField('条目名', name),
+            SegmentLine(
+              title: '类别（只写一类设定）',
+              options: categoryOptions,
+              index: categoryOptions.indexOf(category).clamp(0, 6),
+              onChanged: (i) =>
+                  setSheet(() => category = categoryOptions[i]),
+            ),
             _editField('触发关键词（逗号分隔）', keys, lines: 2),
             _editField('次要关键词（可选，逗号分隔）', secondary, lines: 2),
             _editField('正文', content, lines: 6),
@@ -1829,6 +1929,7 @@ class _NovelImportPageState extends State<NovelImportPage> {
         position: position,
         order: order,
         depth: depth,
+        category: category,
       );
       _gen.updateResult(_copyResult(result, lore: lore));
     }

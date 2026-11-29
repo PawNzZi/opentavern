@@ -39,6 +39,7 @@ class DetailPage extends StatelessWidget {
         bottom: false,
         child: Column(
           children: [
+            // 顶栏固定在列表之外：按钮行与大标题不随内容滚动。
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
               child: Row(
@@ -54,20 +55,19 @@ class DetailPage extends StatelessWidget {
                 ],
               ),
             ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(padding.left, 6, padding.right, 0),
+              child: PageHeader(
+                eyebrow: eyebrow,
+                title: title,
+                subtitle: subtitle,
+              ),
+            ),
             Expanded(
               child: ListView(
-                padding: padding.copyWith(top: 0),
+                padding: padding.copyWith(top: 10),
                 physics: const BouncingScrollPhysics(),
-                children: [
-                  const SizedBox(height: 14),
-                  PageHeader(
-                    eyebrow: eyebrow,
-                    title: title,
-                    subtitle: subtitle,
-                  ),
-                  ...children,
-                  const SizedBox(height: 28),
-                ],
+                children: [...children, const SizedBox(height: 28)],
               ),
             ),
             if (footer != null)

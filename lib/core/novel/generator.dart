@@ -274,21 +274,69 @@ class NovelGenerator {
     return out;
   }
 
+  /// 类别归一到少量桶：避免「地点/场景/地理位置」被拆成三条。
+  static String categoryBucket(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return '';
+    const groups = <String, List<String>>{
+      '地点': ['地点', '场景', '地方', '地理', '位置', '区域', '城市'],
+      '组织': ['组织', '势力', '门派', '集团', '公司', '机构', '家族'],
+      '物品': ['物品', '道具', '装备', '法宝', '武器'],
+      '规则': ['规则', '设定', '体系', '制度', '能力', '法术'],
+      '时间线': ['时间线', '时间', '事件', '历史', '纪年'],
+      '人物': ['人物', '角色', '关系'],
+    };
+    for (final entry in groups.entries) {
+      for (final word in entry.value) {
+        if (t.contains(word)) return entry.key;
+      }
+    }
+    return t.length > 6 ? t.substring(0, 6) : t;
+  }
+
+  /// L2 归并世界设定。
+  ///
+  /// 归并键是「主题 + 类别」：同一个地点类的「青云城」和规则类的「青云城」
+  /// 是两条不同的设定，不能糊在一起（否则单条内容跨度会很大）。
+  /// 同一类别内再做一次模糊合并：主题去掉标点后相同，或主题高度相似但
+  /// 关键词有交集时，视为同一条（去掉 L1 重复抽取产生的近似条目）。
   static List<MergedLore> mergeLore(List<BlockExtraction> blocks) {
     final byKey = <String, MergedLore>{};
-    String norm(String s) => s.replaceAll(RegExp(r'[\s《》「」]'), '').trim();
+    String norm(String s) => s.replaceAll(RegExp(r'[\s《》「」（）()]'), '').trim();
 
     for (final block in blocks) {
       for (final l in block.lore) {
-        final key = norm(l.topic);
-        if (key.isEmpty) continue;
-        final target = byKey[key] ??= MergedLore(topic: l.topic.trim());
+        final topicKey = norm(l.topic);
+        if (topicKey.isEmpty) continue;
+        final category = categoryBucket(l.category);
+        var key = '$topicKey|$category';
+
+        // 同一类别内：主题近似 + 关键词有交集 → 视为同一条。
+        if (!byKey.containsKey(key)) {
+          for (final existing in byKey.values) {
+            if (categoryBucket(existing.category) != category) continue;
+            final sameTopic = norm(existing.topic) == topicKey;
+            final similar = textSimilarity(existing.topic, l.topic) >= 0.8;
+            final keyOverlap = l.keys.any(
+              (k) => existing.keys.contains(k.trim()),
+            );
+            if (sameTopic || (similar && keyOverlap)) {
+              key = '$topicKey|$category#${existing.topic}';
+              break;
+            }
+          }
+        }
+
+        final target = byKey[key] ??= MergedLore(
+          topic: l.topic.trim(),
+          category: category,
+        );
         target.mentions++;
         target.blockIds.add(block.blockId);
         target.keys.addAll(l.keys.where((k) => k.trim().isNotEmpty));
         target.keys.add(l.topic.trim());
         if (l.content.trim().isNotEmpty) target.contents.add(l.content);
-        if (target.category.isEmpty) target.category = l.category;
+        if (target.category.isEmpty) target.category = category;
         target.constant = target.constant || l.constant;
       }
     }
@@ -300,6 +348,133 @@ class NovelGenerator {
         final byMentions = b.mentions.compareTo(a.mentions);
         return byMentions != 0 ? byMentions : a.topic.compareTo(b.topic);
       });
+    return out;
+  }
+
+  /// 文本相似度：字符二元组 Jaccard。用于发现「几乎重复」的条目。
+  static double textSimilarity(String a, String b) {
+    final x = _bigrams(a);
+    final y = _bigrams(b);
+    if (x.isEmpty || y.isEmpty) return 0;
+    var inter = 0;
+    for (final g in x) {
+      if (y.contains(g)) inter++;
+    }
+    return inter / (x.length + y.length - inter);
+  }
+
+  static Set<String> _bigrams(String raw) {
+    final s = raw
+        .replaceAll(RegExp(r'[\s\p{P}\p{S}]', unicode: true), '')
+        .toLowerCase();
+    if (s.length < 2) return s.isEmpty ? const {} : {s};
+    final cut = s.length > 1200 ? s.substring(0, 1200) : s;
+    return {
+      for (var i = 0; i + 1 < cut.length; i++) cut.substring(i, i + 2),
+    };
+  }
+
+  /// 世界书条目的最终质量闸门：合并近似条目、丢掉没有信息量的条目、
+  /// 再按上限裁剪。
+  ///
+  /// **语义**：[maxEntries] 是**上限不是目标**——不够就少出，绝不为了凑数
+  /// 保留重复或空泛的条目。这是「世界书条目硬凑」问题的核心修复点。
+  ///
+  /// 同名但类别不同的条目会加类别后缀（如 `青云城（规则）`），既区分不同类型，
+  /// 又避免同名条目在列表里看起来重复。
+  static List<DraftLoreEntry> finalizeLore(
+    List<DraftLoreEntry> raw, {
+    required int maxEntries,
+    int minContent = 160,
+  }) {
+    if (raw.isEmpty || maxEntries <= 0) return const [];
+    final kept = <DraftLoreEntry>[];
+
+    for (final source in raw) {
+      final e = source.copyWith(
+        name: source.name.trim(),
+        content: source.content.trim(),
+        category: source.category.trim(),
+        keys: _dedupeStrings(source.keys),
+        secondaryKeys: _dedupeStrings(source.secondaryKeys),
+      );
+      if (e.name.isEmpty || e.content.isEmpty) continue;
+
+      var merged = false;
+      for (var i = 0; i < kept.length; i++) {
+        final k = kept[i];
+        // 类别不同就是不同设定：即使同名（如地点「青云城」与规则「青云城」）
+        // 也不能合并，后面会给名字加类别后缀区分。
+        final sameCategory = categoryBucket(k.category) ==
+            categoryBucket(e.category);
+        if (!sameCategory) continue;
+        final sameName = _norm(k.name) == _norm(e.name);
+        final contentSim = textSimilarity(k.content, e.content);
+        final nameSim = textSimilarity(k.name, e.name);
+        final keyOverlap = e.keys.any(k.keys.contains);
+        final duplicate = sameName ||
+            (contentSim >= .75 && keyOverlap) ||
+            (nameSim >= .85 && contentSim >= .5);
+        if (!duplicate) continue;
+        kept[i] = _mergeLoreEntries(k, e);
+        merged = true;
+        break;
+      }
+      if (!merged) kept.add(e);
+    }
+
+    // 质量底线：过短且非常驻的条目说明没有可用信息，直接丢掉。
+    var solid = kept
+        .where((e) => e.constant || e.content.length >= minContent)
+        .toList();
+
+    // 同名不同类别：加类别后缀区分。
+    final byName = <String, List<int>>{};
+    for (var i = 0; i < solid.length; i++) {
+      byName.putIfAbsent(_norm(solid[i].name), () => []).add(i);
+    }
+    for (final indexes in byName.values) {
+      if (indexes.length < 2) continue;
+      for (final i in indexes) {
+        final category = solid[i].category;
+        if (category.isEmpty) continue;
+        solid[i] = solid[i].copyWith(name: '${solid[i].name}（$category）');
+      }
+    }
+
+    // 常量条目（世界观/关系总览）优先保留，其余**保持调用方给的优先级顺序**
+    // （worker 传进来的是「总览 → 配角 → 世界设定」），不按长度重排，
+    // 否则一条很长的次要设定会挤掉重点条目。
+    solid = [
+      ...solid.where((e) => e.constant),
+      ...solid.where((e) => !e.constant),
+    ];
+    solid = solid.take(maxEntries).toList();
+    return solid;
+  }
+
+  static DraftLoreEntry _mergeLoreEntries(DraftLoreEntry a, DraftLoreEntry b) {
+    final longer = b.content.length > a.content.length ? b : a;
+    return a.copyWith(
+      name: a.name.length >= b.name.length ? a.name : b.name,
+      keys: _dedupeStrings([...a.keys, ...b.keys]),
+      secondaryKeys: _dedupeStrings([...a.secondaryKeys, ...b.secondaryKeys]),
+      content: longer.content,
+      constant: a.constant || b.constant,
+      category: a.category.isNotEmpty ? a.category : b.category,
+      order: a.order <= b.order ? a.order : b.order,
+    );
+  }
+
+  static List<String> _dedupeStrings(List<String> input) {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final s in input) {
+      final t = s.trim();
+      if (t.isEmpty || seen.contains(t)) continue;
+      seen.add(t);
+      out.add(t);
+    }
     return out;
   }
 
@@ -1072,8 +1247,9 @@ class NovelGenerator {
     if (supporting.isEmpty) return const [];
     final detailed = detail == NovelDetail.detailed;
     final batchSize = 2;
-    final target = detailed ? '1000~1500 字' : '1000~1200 字';
-    final minChars = 1000;
+    // 上限是天花板不是目标：够用就好，不为了「每个配角一条」而注水。
+    final target = detailed ? '400~700 字' : '260~420 字';
+    final minChars = detailed ? 220 : 150;
     final totalBatches = (supporting.length + batchSize - 1) ~/ batchSize;
     var batchesDone = 0;
     final results = <String, DraftLoreEntry>{};
@@ -1114,8 +1290,11 @@ class NovelGenerator {
 
       final prompt = StringBuffer()
         ..writeln('你是 SillyTavern 世界书编辑。只输出 JSON，不要解释。')
-        ..writeln('为下列配角写「人物条目」，供角色扮演时按关键词注入。'
-            '必须写具体、详细、可直接用于扮演的内容，禁止只写一两句概括。')
+        ..writeln('为下列配角写「人物条目」，供角色扮演时按关键词注入。')
+        ..writeln('质量要求（最重要）：')
+        ..writeln('- **宁缺毋滥**：信息不足、或与其他配角高度重复的，直接跳过不输出；'
+            '不要为了凑数写空泛或互相雷同的条目。')
+        ..writeln('- 每条只写一个角色；正文要具体、可直接用于扮演。')
         ..writeln('每条正文用中文小标题分行，包含：')
         ..writeln('【身份与外貌】年龄/身份/外貌/穿着；')
         ..writeln('【性格与习惯】行为习惯、口癖、情绪触发点；')
@@ -1126,13 +1305,15 @@ class NovelGenerator {
         ..writeln('【说话示例】3~5 句该人物可能会说的话，优先直接引用/贴近原文原话，'
             '用「……」标注，体现其语气与口头禅；')
         ..writeln('【剧情锚点】与当前主线相关的已发生/正在发生的事。')
-        ..writeln('正文目标长度：$target（重要角色取长）。'
+        ..writeln('正文目标长度：$target（重要角色取长，信息少就写短）。'
             '必须使用 {{char}} 指角色卡角色、{{user}} 指玩家，不要写死名字。')
         ..writeln('忠于原文依据，不要编造原文没有的设定；信息不足的栏目可省略，'
-            '但正文不得低于 $minChars 字，不要用空话凑字数。')
+            '禁止注水凑字数。')
         ..writeln('keys 触发关键词必须包含姓名、称谓、别名与关系词。')
         ..writeln('输出格式：{"entries":[{"name":"","keys":[],'
-            '"secondary_keys":[],"content":""}]}');
+            '"secondary_keys":[],"content":""}]}')
+        ..writeln('最多 ${batch.length} 条；**可以少于 ${batch.length} 条**，'
+            '按重要度排序。');
       if (extraInstruction.trim().isNotEmpty) {
         prompt.writeln('附加要求：${extraInstruction.trim()}');
       }
@@ -1180,6 +1361,8 @@ class NovelGenerator {
             constant: false,
             order: 120 + supporting.indexOf(matched),
             position: 'before',
+            // 人物类条目：结果页按类别分组，入库映射到 ST 的 group。
+            category: '人物',
           );
         }
         // 质量闸门：过短的条目再扩写一次，避免模型只写两三句。
@@ -1200,31 +1383,32 @@ class NovelGenerator {
         }
         results.addAll(batchEntries);
       } catch (_) {
-        // 该批失败：下面用本地模板补齐，不影响其他批次。
-      }
-      for (final entry in fallback.entries) {
-        final existing = results[entry.key];
-        if (existing == null || existing.content.length < minChars) {
-          results[entry.key] = entry.value;
-        }
+        // 该批失败：不补模板，避免产出互相雷同的空壳条目。
       }
       batchesDone++;
       onProgress?.call(batchesDone, totalBatches);
     }
 
+    // 只输出真正写出来的条目。一个都没写出来时才用本地模板兜底少量，
+    // 否则宁可世界书里少几条人物，也不要一堆雷同的空壳。
+    if (results.isEmpty) {
+      final fallback = <DraftLoreEntry>[];
+      for (var i = 0; i < supporting.length && fallback.length < 3; i++) {
+        fallback.add(_castLoreFallback(
+          supporting[i],
+          evidence[supporting[i].name] ?? '',
+          order: 120 + i,
+        ));
+      }
+      return fallback;
+    }
     final out = <DraftLoreEntry>[];
     for (var i = 0; i < supporting.length; i++) {
-      final s = supporting[i];
-      out.add(
-        results[_norm(s.name)] ??
-            _castLoreFallback(
-              s,
-              evidence[s.name] ?? '',
-              order: 120 + i,
-            ),
-      );
+      final entry = results[_norm(supporting[i].name)];
+      if (entry != null) out.add(entry);
     }
-    return out;
+    // 去重与裁剪：配角条目同样要走统一质量闸门。
+    return NovelGenerator.finalizeLore(out, maxEntries: supporting.length);
   }
 
   static DraftLoreEntry _castLoreFallback(
@@ -1257,6 +1441,7 @@ class NovelGenerator {
       constant: false,
       order: order,
       position: 'before',
+      category: '人物',
     );
   }
 
@@ -1277,9 +1462,10 @@ class NovelGenerator {
         {
           'role': 'system',
           'content': '你是 SillyTavern 世界书编辑。只输出 JSON。\n'
-              '下列条目的正文过短。请在不编造原文没有的事实的前提下扩写到 $target：'
-              '补足身份/外貌、性格与习惯、与{{char}}及{{user}}的关系、动机与秘密、'
-              '习惯的说话方式、3~5 句说话示例、剧情锚点。保留原条目名与原有事实，'
+              '下列条目的正文过短。请在不编造原文没有的事实的前提下补写到 $target：'
+              '**只围绕该条目已有的主题与类别展开**（人物就补身份/性格/关系/说话方式/'
+              '说话示例；地点就补样貌/方位/氛围；规则就补机制/限制/代价），'
+              '不要把其他类别的内容混进来。保留原条目名与原有事实，'
               '用 {{char}} 指角色卡角色、{{user}} 指玩家，不要写死名字。\n'
               '输出格式：{"entries":[{"name":"","content":""}]}',
         },
@@ -1329,13 +1515,17 @@ class NovelGenerator {
     final picked = lore.take(maxEntries).toList();
     if (picked.isEmpty) return const [];
     final detailed = detail == NovelDetail.detailed;
-    final target = detailed ? '1000~1300 字' : '1000~1200 字';
-    final minChars = 1000;
-    // 按批成稿：一次让模型写几十条 × 1000 字会超出输出上限，JSON 被截断。
+    // 上限是天花板不是目标：宁可条目少而实，也不要长篇注水。
+    final target = detailed ? '500~800 字' : '300~500 字';
+    // 低于该长度的条目视为没写出来，会触发一次「只围绕本主题」的补写。
+    final minChars = detailed ? 260 : 180;
+    // 按批成稿：一次让模型写几十条长正文会超出输出上限，JSON 被截断。
     final batchSize = 2;
     final totalBatches = (picked.length + batchSize - 1) ~/ batchSize;
     var batchesDone = 0;
     final out = <DraftLoreEntry>[];
+    // 已产出的条目名，喂给后续批次避免跨批重复。
+    final produced = <String, String>{};
 
     DraftLoreEntry fallbackFor(MergedLore l, int index) => DraftLoreEntry(
           name: l.topic,
@@ -1351,6 +1541,7 @@ class NovelGenerator {
           constant: l.constant,
           order: l.constant ? 10 : 100 + index,
           position: 'before',
+          category: l.category,
         );
 
     for (var start = 0; start < picked.length; start += batchSize) {
@@ -1366,21 +1557,27 @@ class NovelGenerator {
 
       final prompt = StringBuffer()
         ..writeln('你是 SillyTavern 世界书编辑。只输出 JSON，不要解释。')
-        ..writeln('把给定设定写成可直接用于角色扮演的世界书条目：合并重复、'
-            '补全触发关键词、把世界观级设定标为常驻。')
-        ..writeln('正文必须具体、详细，禁止只写一两句概括：写清地点/组织的样貌、'
-            '规则、历史、与{{char}}/{{user}}的关系或影响。')
-        ..writeln('正文目标长度：$target（重要设定取长）。'
-            '可用 {{char}} 指角色卡角色、{{user}} 指玩家。')
-        ..writeln('正文不得低于 $minChars 字；信息不足时结合原文依据补充细节，'
-            '不要用空话凑字数。')
-        ..writeln('字段：name, keys(触发关键词数组,含别名/简称), secondary_keys(数组,可空), '
+        ..writeln('把给定设定写成可直接用于角色扮演的世界书条目。')
+        ..writeln('质量要求（最重要）：')
+        ..writeln('- **每条只写一个主题、只写它所属的那一个类别**，不要把地点、规则、'
+            '人物关系混在同一条里；信息属于不同类别就拆成不同条目。')
+        ..writeln('- **宁缺毋滥**：信息不足、与已有条目重复、或只是换个说法的条目，'
+            '直接不要输出；不要为凑数写空泛内容或互相重复的条目。')
+        ..writeln('- 正文要具体：样貌/规则/历史/与{{char}}或{{user}}的关系或影响。')
+        ..writeln('正文目标长度：$target（重要设定取长，信息少就写短，禁止注水凑字数）。')
+        ..writeln('字段：name, category(地点/组织/物品/规则/时间线/人物 之一), '
+            'keys(触发关键词数组,含别名/简称), secondary_keys(数组,可空), '
             'content, constant(布尔), order(整数,常驻用10,其余100起)。')
-        ..writeln('输出格式：{"entries":[{"name":"","keys":[],'
+        ..writeln('输出格式：{"entries":[{"name":"","category":"","keys":[],'
             '"secondary_keys":[],"content":"","constant":false,"order":100}]}')
-        ..writeln('最多 ${batch.length} 条，按重要性排序。');
+        ..writeln('最多 ${batch.length} 条；**可以少于 ${batch.length} 条**，'
+            '按重要性排序。');
       if (extraInstruction.trim().isNotEmpty) {
         prompt.writeln('附加要求：${extraInstruction.trim()}');
+      }
+      if (produced.isNotEmpty) {
+        prompt.writeln('已生成过的条目（不要重复）：'
+            '${produced.keys.take(20).join('、')}');
       }
 
       final source = batch
@@ -1408,6 +1605,8 @@ class NovelGenerator {
           final content = (m['content'] ?? '').toString().trim();
           final name = (m['name'] ?? '').toString().trim();
           if (content.isEmpty || name.isEmpty) continue;
+          // 模型偶尔把同一主题拆成两条重复条目：本地先挡一次。
+          if (produced.containsKey(_norm(name))) continue;
           entries.add(DraftLoreEntry(
             name: name,
             keys: _mergeAliases(
@@ -1419,11 +1618,14 @@ class NovelGenerator {
             constant: m['constant'] == true,
             order: (m['order'] as num?)?.toInt() ?? 100 + start + entries.length,
             position: 'before',
+            category: (m['category'] ?? '').toString().trim(),
           ));
           if (entries.length >= batch.length) break;
         }
         if (entries.isEmpty) {
-          out.addAll(fallback);
+          // 模型认为这批没有值得写的（或解析失败）：不再硬塞兜底条目，
+          // 除非整批一条都没产出，才用本地素材兜底，避免设定成片消失。
+          if (out.isEmpty) out.addAll(fallback.take(1));
           continue;
         }
         final short = entries
@@ -1440,23 +1642,33 @@ class NovelGenerator {
           final byName = {for (final e in expanded) _norm(e.name): e};
           for (var i = 0; i < entries.length; i++) {
             final next = byName[_norm(entries[i].name)];
-            if (next != null) entries[i] = next;
+            if (next != null) {
+              // 补写只可能补正文，类别/关键词沿用原条目。
+              entries[i] = next.copyWith(
+                category: entries[i].category.isNotEmpty
+                    ? entries[i].category
+                    : next.category,
+                keys: _dedupeStrings([...entries[i].keys, ...next.keys]),
+              );
+            }
           }
+        }
+        for (final e in entries) {
+          produced[_norm(e.name)] = e.name;
         }
         out.addAll(entries);
       } catch (_) {
-        out.addAll(fallback);
+        if (out.isEmpty) out.addAll(fallback.take(1));
       }
       batchesDone++;
       onProgress?.call(batchesDone, totalBatches);
     }
-    // 超时/中断时也要保证每个设定都有一条兜底，不能整段消失。
-    final existing = out.map((e) => _norm(e.name)).toSet();
-    for (var i = 0; i < picked.length; i++) {
-      if (existing.contains(_norm(picked[i].topic))) continue;
-      out.add(fallbackFor(picked[i], i));
-    }
-    return out.take(maxEntries).toList();
+    // 关键：上限是天花板不是目标。只做去重与裁剪，不做「补齐」。
+    return NovelGenerator.finalizeLore(
+      out,
+      maxEntries: maxEntries,
+      minContent: 120,
+    );
   }
 
   // ------------------------------------------------------------- 内部

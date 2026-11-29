@@ -187,11 +187,11 @@ class _LoreScreenState extends State<LoreScreen> {
       intensity: 1.05,
       child: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 6, 20, 40),
-          physics: const BouncingScrollPhysics(),
+        child: Column(
           children: [
-            Row(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+              child: Row(
               children: [
                 GlassCircleButton(
                   icon: Icons.arrow_back_ios_new_rounded,
@@ -221,13 +221,21 @@ class _LoreScreenState extends State<LoreScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 18),
-            const PageHeader(
-              eyebrow: 'LORE',
-              title: '世界书',
-              subtitle: '关键词触发的设定集，让角色记得整个世界。',
             ),
-            const SizedBox(height: 20),
+            // 顶栏不随内容滚动：按钮行与大标题固定在列表之外。
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 6, 20, 0),
+              child: PageHeader(
+                eyebrow: 'LORE',
+                title: '世界书',
+                subtitle: '关键词触发的设定集，让角色记得整个世界。',
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+                physics: const BouncingScrollPhysics(),
+                children: [
             SearchField(
               hint: '搜索世界书或条目',
               controller: _query,
@@ -288,6 +296,9 @@ class _LoreScreenState extends State<LoreScreen> {
                     ),
                   ),
                 ],
+              ),
+            ),
+          ],
               ),
             ),
           ],
@@ -469,6 +480,111 @@ class _LorebookPageState extends State<LorebookPage> {
     return '启用';
   }
 
+  /// 条目列表：有条目类别（ST 的 `group`）且不止一类时，按类别分组显示，
+  /// 每组一个小标题；否则保持原来的扁平列表。
+  ///
+  /// 生成出来的世界书会把「人物/地点/规则…」写进 group，分组后能一眼看出
+  /// 结构，也避免不同类型的内容看起来像重复条目。
+  List<Widget> _groupedEntryRows(
+    AppPalette p,
+    Lorebook book,
+    List<LoreEntry> entryList,
+  ) {
+    final groups = <String, List<int>>{};
+    final order = <String>[];
+    for (var i = 0; i < entryList.length; i++) {
+      final raw = entryList[i].group.trim();
+      final key = raw.isEmpty ? '未分类' : raw;
+      if (!groups.containsKey(key)) {
+        groups[key] = <int>[];
+        order.add(key);
+      }
+      groups[key]!.add(i);
+    }
+    final named = order.where((k) => k != '未分类').length;
+    // 只有一类或没有类别：不分组，避免多出无意义的标题。
+    if (named < 2) {
+      return [
+        for (var i = 0; i < entryList.length; i++) ...[
+          _entryRow(p, book, entryList, i),
+          if (i != entryList.length - 1) const Hairline(indent: 56),
+        ],
+      ];
+    }
+    return [
+      for (var g = 0; g < order.length; g++) ...[
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+          child: Row(
+            children: [
+              Text(
+                order[g],
+                style: appText(11, FontWeight.w600, p.textSecondary),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '${groups[order[g]]!.length} 条',
+                style: appText(9.5, FontWeight.w400, p.textTertiary),
+              ),
+            ],
+          ),
+        ),
+        for (var k = 0; k < groups[order[g]]!.length; k++) ...[
+          _entryRow(p, book, entryList, groups[order[g]]![k]),
+          if (k != groups[order[g]]!.length - 1) const Hairline(indent: 56),
+        ],
+        if (g != order.length - 1) Divider(height: 1, color: p.divider),
+      ],
+    ];
+  }
+
+  Widget _entryRow(
+    AppPalette p,
+    Lorebook book,
+    List<LoreEntry> entryList,
+    int i,
+  ) {
+    return GestureDetector(
+      onLongPress: () => _deleteEntry(entryList[i]),
+      child: SettingRow(
+        icon: Icons.article_outlined,
+        title: _entryTitle(entryList[i]),
+        subtitle: _entrySubtitle(entryList[i]),
+        value: _entryStatus(entryList[i]),
+        chevron: false,
+        iconColor: entryList[i].enabled ? p.amber : p.textTertiary,
+        onTap: () async {
+          await openGlassPage(
+            context,
+            LoreEntryEditorPage(book: book, entry: entryList[i]),
+          );
+          if (mounted) setState(() {});
+        },
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GlassCircleButton(
+              icon: Icons.keyboard_arrow_up_rounded,
+              size: 28,
+              iconSize: 15,
+              blur: 0,
+              onTap: () => _moveEntry(entryList[i], -1),
+            ),
+            const SizedBox(width: 2),
+            GlassCircleButton(
+              icon: Icons.keyboard_arrow_down_rounded,
+              size: 28,
+              iconSize: 15,
+              blur: 0,
+              onTap: () => _moveEntry(entryList[i], 1),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
@@ -484,10 +600,11 @@ class _LorebookPageState extends State<LorebookPage> {
       intensity: 1.05,
       child: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 6, 20, 40),
+        child: Column(
           children: [
-            Row(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+              child: Row(
               children: [
                 GlassCircleButton(
                   icon: Icons.arrow_back_ios_new_rounded,
@@ -517,13 +634,20 @@ class _LorebookPageState extends State<LorebookPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 18),
-            PageHeader(
-              eyebrow: 'LOREBOOK',
-              title: book.name,
-              subtitle: '${book.entries.length} 条 · ${_bookStatusLabel(book)}',
             ),
-            const SizedBox(height: 14),
+            // 顶栏不随内容滚动：按钮行与大标题固定在列表之外。
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+              child: PageHeader(
+                eyebrow: 'LOREBOOK',
+                title: book.name,
+                subtitle: '${book.entries.length} 条 · ${_bookStatusLabel(book)}',
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
+                children: [
             SettingsGroup(
               title: '世界书设置',
               footnote: '关闭「启用」后，整本书不会参与关键词匹配；'
@@ -601,55 +725,7 @@ class _LorebookPageState extends State<LorebookPage> {
                 blur: 24,
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
-                  children: [
-                    for (var i = 0; i < entryList.length; i++) ...[
-                      GestureDetector(
-                        onLongPress: () => _deleteEntry(entryList[i]),
-                        child: SettingRow(
-                          icon: Icons.article_outlined,
-                          title: _entryTitle(entryList[i]),
-                          subtitle: _entrySubtitle(entryList[i]),
-                          value: _entryStatus(entryList[i]),
-                          chevron: false,
-                          iconColor: entryList[i].enabled
-                              ? p.amber
-                              : p.textTertiary,
-                          onTap: () async {
-                            await openGlassPage(
-                              context,
-                              LoreEntryEditorPage(
-                                book: book,
-                                entry: entryList[i],
-                              ),
-                            );
-                            if (mounted) setState(() {});
-                          },
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              GlassCircleButton(
-                                icon: Icons.keyboard_arrow_up_rounded,
-                                size: 28,
-                                iconSize: 15,
-                                blur: 0,
-                                onTap: () => _moveEntry(entryList[i], -1),
-                              ),
-                              const SizedBox(width: 2),
-                              GlassCircleButton(
-                                icon: Icons.keyboard_arrow_down_rounded,
-                                size: 28,
-                                iconSize: 15,
-                                blur: 0,
-                                onTap: () => _moveEntry(entryList[i], 1),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (i != entryList.length - 1)
-                        const Hairline(indent: 56),
-                    ],
-                  ],
+                  children: _groupedEntryRows(p, book, entryList),
                 ),
               ),
             const SizedBox(height: 12),
@@ -665,6 +741,9 @@ class _LorebookPageState extends State<LorebookPage> {
             Text(
               '条目内容会按关键词自动进入上下文；「常驻」条目每次都会注入。长按条目可删除。',
               style: appText(10.5, FontWeight.w400, p.textTertiary, height: 1.5),
+            ),
+          ],
+              ),
             ),
           ],
         ),

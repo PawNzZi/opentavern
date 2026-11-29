@@ -914,6 +914,7 @@ class DraftLoreEntry {
     this.position = 'before',
     this.depth = 4,
     this.selected = true,
+    this.category = '',
   });
 
   final String name;
@@ -926,6 +927,12 @@ class DraftLoreEntry {
   final int depth;
   final bool selected;
 
+  /// 条目类别（地点/组织/物品/规则/时间线/人物…）。
+  ///
+  /// 只写一个类别的设定，避免单条内容跨度太大；入库时映射到 ST 的 `group`，
+  /// 结果页也按它分组显示。
+  final String category;
+
   DraftLoreEntry copyWith({
     String? name,
     List<String>? keys,
@@ -936,6 +943,7 @@ class DraftLoreEntry {
     String? position,
     int? depth,
     bool? selected,
+    String? category,
   }) =>
       DraftLoreEntry(
         name: name ?? this.name,
@@ -947,6 +955,7 @@ class DraftLoreEntry {
         position: position ?? this.position,
         depth: depth ?? this.depth,
         selected: selected ?? this.selected,
+        category: category ?? this.category,
       );
 
   Map<String, dynamic> toJson() => {
@@ -959,6 +968,7 @@ class DraftLoreEntry {
         'position': position,
         'depth': depth,
         'selected': selected,
+        'category': category,
       };
 
   factory DraftLoreEntry.fromJson(Map<String, dynamic> j) => DraftLoreEntry(
@@ -971,6 +981,7 @@ class DraftLoreEntry {
         position: (j['position'] ?? 'before').toString(),
         depth: (j['depth'] as num?)?.toInt() ?? 4,
         selected: j['selected'] != false,
+        category: (j['category'] ?? '').toString(),
       );
 }
 
