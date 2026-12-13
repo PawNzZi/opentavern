@@ -567,7 +567,11 @@ class _CharacterScreenState extends State<CharacterScreen> {
     final latest = AppStore.instance.characterByName(c.name) ?? c;
     await AppStore.instance.addCharacter(
       // 换服务商后清空角色级模型，改用新服务商的默认/档案模型。
-      latest.copyWith(providerOverride: selected, modelOverride: ''),
+      latest.copyWith(
+        providerOverride: selected,
+        modelOverride: '',
+        modelProviderOverride: '',
+      ),
     );
     if (!mounted) return;
     setState(() {});

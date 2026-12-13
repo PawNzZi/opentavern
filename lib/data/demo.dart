@@ -35,6 +35,7 @@ class DemoCharacter {
     this.createdAt,
     this.providerOverride = '',
     this.modelOverride = '',
+    this.modelProviderOverride = '',
     this.personaNameOverride = '',
     this.personaDescriptionOverride = '',
   });
@@ -71,6 +72,12 @@ class DemoCharacter {
   /// 该角色单独指定模型（'' = 用服务商档案/全局的模型）。
   final String modelOverride;
 
+  /// [modelOverride] 属于哪个服务商（'' = 旧数据，未记录）。
+  ///
+  /// 用来判断这个「角色级模型」在当前服务商下是否还有效：服务商换掉后，
+  /// 旧模型名对新服务商是无效的，必须忽略，否则会一直用上一个供应商的模型。
+  final String modelProviderOverride;
+
   /// 该角色自定义人格名（'' = 跟随全局人格）。
   final String personaNameOverride;
 
@@ -103,6 +110,7 @@ class DemoCharacter {
     int? createdAt,
     String? providerOverride,
     String? modelOverride,
+    String? modelProviderOverride,
     String? personaNameOverride,
     String? personaDescriptionOverride,
   }) {
@@ -133,6 +141,8 @@ class DemoCharacter {
       createdAt: createdAt ?? this.createdAt,
       providerOverride: providerOverride ?? this.providerOverride,
       modelOverride: modelOverride ?? this.modelOverride,
+      modelProviderOverride:
+          modelProviderOverride ?? this.modelProviderOverride,
       personaNameOverride:
           personaNameOverride ?? this.personaNameOverride,
       personaDescriptionOverride:
@@ -250,6 +260,7 @@ class DemoCharacter {
         'createdAt': createdAt,
         'providerOverride': providerOverride,
         'modelOverride': modelOverride,
+        'modelProviderOverride': modelProviderOverride,
         'personaNameOverride': personaNameOverride,
         'personaDescriptionOverride': personaDescriptionOverride,
       };
@@ -292,6 +303,7 @@ class DemoCharacter {
       createdAt: (json['createdAt'] as num?)?.toInt(),
       providerOverride: (json['providerOverride'] ?? '').toString(),
       modelOverride: (json['modelOverride'] ?? '').toString(),
+      modelProviderOverride: (json['modelProviderOverride'] ?? '').toString(),
       personaNameOverride: (json['personaNameOverride'] ?? '').toString(),
       personaDescriptionOverride:
           (json['personaDescriptionOverride'] ?? '').toString(),

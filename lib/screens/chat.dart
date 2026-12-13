@@ -198,7 +198,12 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     if (selected == null || !mounted) return;
     await AppStore.instance.addCharacter(
-      latest.copyWith(modelOverride: selected),
+      // 同时记下这个模型属于哪个服务商：之后切换供应商时旧模型会失效，
+      // 不会再出现「换了供应商还用上一个供应商模型」。
+      latest.copyWith(
+        modelOverride: selected,
+        modelProviderOverride: provider,
+      ),
     );
     if (!mounted) return;
     setState(() {});
@@ -902,36 +907,38 @@ class _ChatTopBar extends StatelessWidget {
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: onModelTap,
-            child: Glass(
-              radius: 12,
-              blur: 16,
-              shadow: false,
-              padding: const EdgeInsets.fromLTRB(9, 5, 6, 5),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.auto_awesome_rounded, size: 11, color: p.amber),
-                  const SizedBox(width: 5),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 116),
-                    child: Text(
-                      model.isEmpty ? '未配置模型' : model,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: appText(
-                        10,
-                        FontWeight.w600,
-                        model.isEmpty ? p.danger : p.textSecondary,
+            // 固定宽度：模型名再长也不会把左边的角色名挤扁。
+            child: SizedBox(
+              width: 120,
+              child: Glass(
+                radius: 12,
+                blur: 16,
+                shadow: false,
+                padding: const EdgeInsets.fromLTRB(8, 5, 6, 5),
+                child: Row(
+                  children: [
+                    Icon(Icons.auto_awesome_rounded, size: 10, color: p.amber),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        model.isEmpty ? '未配置模型' : model,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: appText(
+                          10,
+                          FontWeight.w600,
+                          model.isEmpty ? p.danger : p.textSecondary,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 2),
-                  Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 14,
-                    color: p.textTertiary,
-                  ),
-                ],
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 12,
+                      color: p.textTertiary,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

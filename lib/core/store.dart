@@ -254,7 +254,12 @@ class AppStore extends ChangeNotifier {
     if (provider.isEmpty) {
       // 跟随全局，但角色可单独覆盖模型。
       final model = character.modelOverride.trim();
-      return model.isEmpty ? global : global.copyWith(model: model);
+      if (model.isEmpty) return global;
+      // 角色级模型若绑定在别的服务商上（换过供应商），旧模型名对新服务商无效，
+      // 必须忽略，否则会一直用上一个供应商的模型。
+      final pinned = character.modelProviderOverride.trim();
+      if (pinned.isNotEmpty && pinned != global.provider) return global;
+      return global.copyWith(model: model);
     }
     final profile = global.profiles[provider];
     final defaults = kProviderDefaults[provider];
@@ -269,7 +274,10 @@ class AppStore extends ChangeNotifier {
           : (defaults != null ? defaults.$2 : global.model),
     );
     final model = character.modelOverride.trim();
-    if (model.isNotEmpty) result = result.copyWith(model: model);
+    final pinned = character.modelProviderOverride.trim();
+    if (model.isNotEmpty && (pinned.isEmpty || pinned == provider)) {
+      result = result.copyWith(model: model);
+    }
     return result;
   }
 

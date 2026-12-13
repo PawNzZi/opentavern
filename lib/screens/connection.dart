@@ -240,9 +240,11 @@ class _ConnectionPageState extends State<ConnectionPage> {
     }
     _stashCurrent();
     final settings = AppStore.instance.settings;
+    final previousProvider = settings.api.provider;
+    final nextProvider = _providerKey(_provider);
     AppStore.instance.settings = settings.copyWith(
       api: settings.api.copyWith(
-        provider: _providerKey(_provider),
+        provider: nextProvider,
         baseUrl: _base.text.trim(),
         apiKey: _key.text.trim(),
         model: _model.text.trim(),
@@ -250,6 +252,21 @@ class _ConnectionPageState extends State<ConnectionPage> {
       ),
     );
     await AppStore.instance.saveSettings();
+    // 换了服务商：清掉各角色「来源未知」的角色级模型（旧数据没记录属于哪个
+    // 服务商），否则聊天会继续用上一个供应商的模型名，对新服务商是无效的。
+    if (previousProvider != nextProvider) {
+      final stale = [
+        for (final character in List.of(AppStore.instance.characters))
+          if (character.modelOverride.trim().isNotEmpty &&
+              character.modelProviderOverride.trim().isEmpty)
+            character,
+      ];
+      for (final character in stale) {
+        await AppStore.instance.addCharacter(
+          character.copyWith(modelOverride: '', modelProviderOverride: ''),
+        );
+      }
+    }
     if (!mounted) return;
     showTavernToast(context, '连接配置已保存');
     Navigator.of(context).maybePop();
