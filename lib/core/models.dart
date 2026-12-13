@@ -939,6 +939,7 @@ class PromptPreset {
     List<PromptEntry>? entries,
     this.temperature = .85,
     this.maxTokens = 0,
+    this.inheritTemperature = false,
   }) : entries = entries ?? [];
 
   final String id;
@@ -948,12 +949,19 @@ class PromptPreset {
   double temperature;
   int maxTokens;
 
+  /// 温度是否跟随全局设置。
+  ///
+  /// 老数据/导入的预设没有这个字段 → false（保持原来的「预设覆盖温度」行为）；
+  /// 新建预设默认 true，避免「设了预设之后全局温度就失效」的困惑。
+  bool inheritTemperature;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
         'mainPrompt': mainPrompt,
         'temperature': temperature,
         'maxTokens': maxTokens,
+        'inheritTemperature': inheritTemperature,
         'entries': entries.map((e) => e.toJson()).toList(),
       };
 
@@ -964,6 +972,8 @@ class PromptPreset {
       mainPrompt: (json['mainPrompt'] ?? '').toString(),
       temperature: (json['temperature'] as num?)?.toDouble() ?? .85,
       maxTokens: (json['maxTokens'] as num?)?.toInt() ?? 0,
+      // 缺失时保持「预设覆盖温度」，避免升级后已有预设行为变化。
+      inheritTemperature: json['inheritTemperature'] == true,
       entries: (json['entries'] as List?)
               ?.whereType<Map>()
               .map((e) => PromptEntry.fromJson(Map<String, dynamic>.from(e)))

@@ -315,7 +315,9 @@ class AppStore extends ChangeNotifier {
     final preset = presetForCharacter(character);
     if (preset != null) {
       api = api.copyWith(
-        temperature: preset.temperature,
+        // 预设可标记「温度跟随全局」；老的预设没有该标记时保持覆盖行为。
+        temperature:
+            preset.inheritTemperature ? api.temperature : preset.temperature,
         // 预设 maxTokens<=0 表示跟随全局。
         maxTokens: preset.maxTokens > 0 ? preset.maxTokens : api.maxTokens,
       );

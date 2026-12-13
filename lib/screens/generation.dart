@@ -108,7 +108,10 @@ class _GenerationPageState extends State<GenerationPage> {
         ),
         SettingsGroup(
           title: '上下文',
-          footnote: '最大上下文只决定能携带多少历史和设定，不会截断回复；回复显示不完整时请调大「最大回复长度」。131072 显示为「不限制」，实际仍取决于模型窗口。',
+          footnote: '预算公式：可用 Prompt = 最大上下文 − 最大回复长度 − 上下文安全余量。'
+              '「最大回复长度」会真正发给服务商（max_tokens）；'
+              '「上下文安全余量」只在本地预留，用来吸收 token 估算误差和模型超出长度的情况，'
+              '默认 64 即可，不需要设很大。131072 显示为「不限制」，实际仍取决于模型窗口。',
           children: [
             SliderLine(
               title: '最大上下文',
@@ -122,12 +125,13 @@ class _GenerationPageState extends State<GenerationPage> {
               onChanged: (v) => setState(() => _maxContext = v),
             ),
             SliderLine(
-              title: '回复预留',
+              title: '上下文安全余量',
               value: _tokenPadding,
               min: 0,
               max: 2048,
               divisions: 32,
-              display: '${_tokenPadding.round()} tokens',
+              display:
+                  '${_tokenPadding.round()} tokens（仅本地，不发送）',
               onChanged: (v) => setState(() => _tokenPadding = v),
             ),
           ],

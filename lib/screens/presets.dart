@@ -45,6 +45,8 @@ class _PresetsPageState extends State<PresetsPage> {
       id: 'preset-${DateTime.now().microsecondsSinceEpoch}',
       name: '新预设 ${AppStore.instance.presets.length + 1}',
       mainPrompt: source?.mainPrompt ?? '',
+      // 新预设默认跟随全局温度：避免「建了预设之后全局温度就失效」。
+      inheritTemperature: true,
       entries: [
         for (final entry in source?.entries ?? const <PromptEntry>[])
           PromptEntry(
@@ -195,7 +197,7 @@ class _PresetsPageState extends State<PresetsPage> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        '温度 ${active.temperature.toStringAsFixed(2)} · 最大 ${active.maxTokens > 0 ? '${active.maxTokens} tok' : '跟随全局'} · ${active.entries.length} 条附加提示词',
+                        presetMetaLine(active),
                         style: appText(10.5, FontWeight.w400, p.textTertiary),
                       ),
                     ],
@@ -236,8 +238,7 @@ class _PresetsPageState extends State<PresetsPage> {
               SettingRow(
                 icon: Icons.layers_outlined,
                 title: presets[i].name,
-                subtitle:
-                    '温度 ${presets[i].temperature.toStringAsFixed(2)} · 最大 ${presets[i].maxTokens > 0 ? '${presets[i].maxTokens} tok' : '跟随全局'} · ${presets[i].entries.length} 条附加提示词',
+                subtitle: presetMetaLine(presets[i]),
                 value: presets[i].id == AppStore.instance.activePresetId
                     ? '当前'
                     : null,
@@ -299,6 +300,15 @@ class _PresetsPageState extends State<PresetsPage> {
   }
 }
 
+/// 预设列表的一行摘要：温度是否跟随全局、最大回复长度、附加提示词条数。
+String presetMetaLine(PromptPreset preset) {
+  final temperature = preset.inheritTemperature
+      ? '温度 跟随全局'
+      : '温度 ${preset.temperature.toStringAsFixed(2)}';
+  final tokens = preset.maxTokens > 0 ? '${preset.maxTokens} tok' : '跟随全局';
+  return '$temperature · 最大 $tokens · ${preset.entries.length} 条附加提示词';
+}
+
 /// 预设详情编辑页：名称、温度、maxTokens，以及进入提示词管理器。
 class _PresetEditPage extends StatefulWidget {
   const _PresetEditPage({required this.preset});
@@ -313,6 +323,7 @@ class _PresetEditPageState extends State<_PresetEditPage> {
   late final TextEditingController _name;
   late final TextEditingController _tokens;
   late double _temperature;
+  late bool _inheritTemperature;
 
   PromptPreset get _preset => widget.preset;
 
@@ -322,6 +333,7 @@ class _PresetEditPageState extends State<_PresetEditPage> {
     _name = TextEditingController(text: _preset.name);
     _tokens = TextEditingController(text: '${_preset.maxTokens}');
     _temperature = _preset.temperature.clamp(0.0, 2.0).toDouble();
+    _inheritTemperature = _preset.inheritTemperature;
   }
 
   @override
@@ -354,7 +366,8 @@ class _PresetEditPageState extends State<_PresetEditPage> {
     _preset
       ..name = name
       ..temperature = _temperature
-      ..maxTokens = tokens.clamp(0, 131072);
+      ..maxTokens = tokens.clamp(0, 131072)
+      ..inheritTemperature = _inheritTemperature;
     await AppStore.instance.savePresets();
     if (oldName != name && oldName.trim().isNotEmpty) {
       await renamePresetBindings(oldName, name);
@@ -402,15 +415,34 @@ class _PresetEditPageState extends State<_PresetEditPage> {
         SettingsGroup(
           title: '采样参数',
           children: [
-            SliderLine(
-              title: '温度',
-              value: _temperature,
-              display: _temperature.toStringAsFixed(2),
-              min: 0,
-              max: 2,
-              divisions: 40,
-              onChanged: (value) => setState(() => _temperature = value),
+            SwitchLine(
+              title: '温度跟随全局',
+              subtitle: '开启后使用「生成参数」里的温度（当前 '
+                  '${AppStore.instance.settings.api.temperature.toStringAsFixed(2)}），'
+                  '本预设不再覆盖；关闭则用下面的温度',
+              value: _inheritTemperature,
+              onChanged: (v) => setState(() => _inheritTemperature = v),
             ),
+            const Hairline(indent: 14),
+            if (_inheritTemperature)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                child: Text(
+                  '当前生效温度：${AppStore.instance.settings.api.temperature.toStringAsFixed(2)}'
+                  '（来自全局设置）',
+                  style: appText(12, FontWeight.w400, p.textSecondary),
+                ),
+              )
+            else
+              SliderLine(
+                title: '温度',
+                value: _temperature,
+                display: _temperature.toStringAsFixed(2),
+                min: 0,
+                max: 2,
+                divisions: 40,
+                onChanged: (value) => setState(() => _temperature = value),
+              ),
             const Hairline(indent: 14),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
@@ -480,8 +512,9 @@ class _PresetEditPageState extends State<_PresetEditPage> {
         ),
         const SizedBox(height: 12),
         Text(
-          '温度与 maxTokens 会在使用该预设发起请求时生效；'
-          '角色绑定预设后优先使用绑定预设，否则使用全局当前预设。',
+          '这两项只在「角色绑定了本预设」时生效：温度可设「跟随全局」，'
+          '最大回复长度填 0 也跟随全局；角色绑定预设后优先使用绑定预设，'
+          '否则使用全局当前预设。',
           style: appText(10.5, FontWeight.w400, p.textTertiary, height: 1.5),
         ),
       ],

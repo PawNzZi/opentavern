@@ -71,6 +71,47 @@ void main() {
       expect(settings.api.maxTokens, 3000);
       expect(settings.api.temperature, 0.5);
     });
+
+    test('预设标记「温度跟随全局」时，温度不被预设覆盖', () {
+      AppStore.instance.presets.add(
+        PromptPreset(
+          id: 'p3',
+          name: '继承温度',
+          temperature: 1.8,
+          maxTokens: 900,
+          inheritTemperature: true,
+        ),
+      );
+      final settings = AppStore.instance.settingsForChat(_char(preset: '继承温度'));
+      // 温度跟随全局（0.5），最大回复仍可用预设值（900）。
+      expect(settings.api.temperature, 0.5);
+      expect(settings.api.maxTokens, 900);
+    });
+  });
+
+  group('PromptPreset.inheritTemperature 兼容性', () {
+    test('JSON 往返保留标记', () {
+      final preset = PromptPreset(
+        id: 'p',
+        name: 'n',
+        temperature: 1.1,
+        inheritTemperature: true,
+      );
+      final back = PromptPreset.fromJson(preset.toJson());
+      expect(back.inheritTemperature, true);
+      expect(back.temperature, 1.1);
+    });
+
+    test('老数据没有该字段 → false（保持原覆盖行为）', () {
+      final back = PromptPreset.fromJson({
+        'id': 'old',
+        'name': '旧预设',
+        'temperature': 0.7,
+        'maxTokens': 512,
+      });
+      expect(back.inheritTemperature, false);
+      expect(back.temperature, 0.7);
+    });
   });
 
   group('ChatMessage 记录实际请求参数', () {

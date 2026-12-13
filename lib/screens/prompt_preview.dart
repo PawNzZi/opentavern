@@ -259,22 +259,24 @@ class _PromptPreviewPageState extends State<PromptPreviewPage> {
     return {
       'provider（只决定协议与鉴权方式）': api.provider,
       'max_context（最大上下文）': settings.maxContext,
-      'token_padding（回复预留/安全余量）': settings.tokenPadding,
+      'token_padding（上下文安全余量）': settings.tokenPadding,
       'lore_max_tokens（世界书上限，0 = 不限）': settings.loreMaxTokens,
       'prompt 可用预算（= 上下文 − 最大回复 − 预留）':
           rawBudget < 256 ? 256 : rawBudget,
     };
   }
 
-  /// 参数来源说明：预设会覆盖温度和最大回复长度。
+  /// 参数来源说明：预设可按项覆盖（温度可设跟随全局；最大回复长度 0 = 跟随全局）。
   String _paramSourceLabel(AppSettings settings, DemoCharacter character) {
     final preset = AppStore.instance.presetForCharacter(character);
     if (preset == null) return '来源：全局设置（未绑定预设）';
+    final temperature = preset.inheritTemperature
+        ? '温度 跟随全局 ${settings.api.temperature.toStringAsFixed(2)}'
+        : '温度 ${preset.temperature.toStringAsFixed(2)}（预设覆盖）';
     final tokens = preset.maxTokens > 0
         ? '最大回复 ${preset.maxTokens}（预设覆盖）'
         : '最大回复 跟随全局 ${settings.api.maxTokens}';
-    return '来源：预设「${preset.name}」· 温度 ${preset.temperature.toStringAsFixed(2)}'
-        '（预设覆盖）· $tokens';
+    return '来源：预设「${preset.name}」· $temperature · $tokens';
   }
 
   /// 打开「真实 messages 数组」面板：请求参数 + 可切换截断/全文的 JSON。
