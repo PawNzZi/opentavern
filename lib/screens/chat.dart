@@ -140,7 +140,7 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  /// 在光标处插入成对符号（如 “” / （）），并把光标放到两者中间，方便直接输入。
+  /// 在光标处插入成对符号（如 “” / ()），并把光标放到两者中间，方便直接输入。
   void _insertPair(String open, String close) {
     final text = _input.text;
     final sel = _input.selection;
@@ -698,18 +698,20 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                     if (quick != null && quick.replies.isNotEmpty)
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 5),
                         child: SizedBox(
-                          height: 34,
+                          height: 26,
                           child: ListView.separated(
                             scrollDirection: Axis.horizontal,
                             itemCount: quick.replies.length,
-                            separatorBuilder: (_, __) => const SizedBox(width: 7),
+                            separatorBuilder: (_, __) => const SizedBox(width: 5),
                             itemBuilder: (context, i) {
                               final reply = quick.replies[i];
                               return GlassPill(
                                 label: reply.label,
-                                height: 32,
+                                height: 24,
+                                fontSize: 11,
+                                horizontalPadding: 9,
                                 onTap: () {
                                   if (_chat.isGenerating) return;
                                   FocusScope.of(context).unfocus();
@@ -723,21 +725,23 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 5),
                       child: Row(
                         children: [
                           GlassPill(
-                            label: '“” 发言',
-                            icon: Icons.format_quote_rounded,
-                            height: 30,
+                            label: '“”',
+                            height: 22,
+                            fontSize: 11.5,
+                            horizontalPadding: 10,
                             onTap: () => _insertPair('“', '”'),
                           ),
-                          const SizedBox(width: 7),
+                          const SizedBox(width: 5),
                           GlassPill(
-                            label: '（） 环境',
-                            icon: Icons.theater_comedy_outlined,
-                            height: 30,
-                            onTap: () => _insertPair('（', '）'),
+                            label: '()',
+                            height: 22,
+                            fontSize: 11.5,
+                            horizontalPadding: 10,
+                            onTap: () => _insertPair('(', ')'),
                           ),
                         ],
                       ),

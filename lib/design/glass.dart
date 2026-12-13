@@ -246,6 +246,9 @@ class GlassPill extends StatelessWidget {
     this.height = 38,
     this.selected = false,
     this.tint,
+    this.fontSize = 13.5,
+    this.horizontalPadding = 14,
+    this.iconSize = 14,
   });
 
   final String label;
@@ -254,6 +257,11 @@ class GlassPill extends StatelessWidget {
   final double height;
   final bool selected;
   final Color? tint;
+
+  /// 紧凑场景（快捷回复、输入框工具条）可以调小字号与内边距。
+  final double fontSize;
+  final double horizontalPadding;
+  final double iconSize;
 
   @override
   Widget build(BuildContext context) {
@@ -267,22 +275,22 @@ class GlassPill extends StatelessWidget {
       onTap: onTap,
       child: Container(
         height: height,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+        padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (icon != null) ...[
               Icon(
                 icon,
-                size: 14,
+                size: iconSize,
                 color: selected ? p.onUserBubble : p.textSecondary,
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
             ],
             Text(
               label,
               style: appText(
-                13.5,
+                fontSize,
                 FontWeight.w500,
                 selected ? p.onUserBubble : p.textSecondary,
               ),

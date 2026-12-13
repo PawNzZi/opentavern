@@ -95,8 +95,9 @@ class _AutomationPageState extends State<AutomationPage> {
         const SizedBox(height: 12),
         const HintCard(
           text: '点按宏或右侧 + 可复制语法。另外两个「输入 shorthand」不在宏列表里：'
-              '用 “” 包裹发言、（） 包裹环境/动作，发送时自动转成 [用户发言] / [用户环境/动作]；'
-              '聊天输入框上方有 “”发言 / （）环境 快捷按钮，点击即在光标处插入并把光标置于中间。',
+              '用 “” 包裹发言、() 包裹环境/动作，发送时自动转成 [用户发言] / [用户环境/动作]'
+              '（全角（）也兼容）；'
+              '聊天输入框上方有 “” / () 两个快捷按钮，点击即在光标处插入并把光标置于中间。',
           icon: Icons.format_quote_rounded,
           color: Color(0xFFF0B36A),
         ),

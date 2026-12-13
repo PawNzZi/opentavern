@@ -410,17 +410,29 @@ class PromptBuilder {
   }
 
   /// Converts roleplay shorthand in user messages:
-  /// “...” becomes explicit user speech and （...） an environment/action note.
+  /// “...” (or "..." kept as-is) becomes explicit user speech, and
+  /// （...）/ (...) an environment/action note.
+  ///
+  /// 环境同时支持半角 `()` 与全角 `（）`：输入框的快捷按钮插入半角，
+  /// 老消息里可能有全角，两者都要能识别。
   static String _formatUserRoleplay(String text) {
     var result = text;
     result = result.replaceAllMapped(
       RegExp(r'“([^”]*)”'),
-      (match) => '[用户发言] ${match.group(1)!.trim()}',
+      (match) {
+        final inner = match.group(1)!.trim();
+        return inner.isEmpty ? match.group(0)! : '[用户发言] $inner';
+      },
     );
-    result = result.replaceAllMapped(
-      RegExp(r'（([^）]*)）'),
-      (match) => '[用户环境/动作] ${match.group(1)!.trim()}',
-    );
+    for (final pattern in const [r'（([^）]*)）', r'\(([^)]*)\)']) {
+      result = result.replaceAllMapped(
+        RegExp(pattern),
+        (match) {
+          final inner = match.group(1)!.trim();
+          return inner.isEmpty ? match.group(0)! : '[用户环境/动作] $inner';
+        },
+      );
+    }
     return result;
   }
 
