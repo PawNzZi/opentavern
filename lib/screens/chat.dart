@@ -1160,6 +1160,32 @@ class _CharacterMessageState extends State<_CharacterMessage> {
                         ],
                       ),
                     ),
+                    if (message.truncatedByMaxTokens) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.content_cut_rounded,
+                            size: 10,
+                            color: p.amber,
+                          ),
+                          const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              '可能被最大回复长度截断'
+                              '${message.maxTokensSent == null ? '' : '（max_tokens=${message.maxTokensSent}）'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: appText(
+                                8.5,
+                                FontWeight.w400,
+                                p.amber,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     if (settings.showTimestamp || message.bookmarked) ...[
                       const SizedBox(height: 5),
                       Row(
@@ -1766,6 +1792,28 @@ class _MessageMenu extends StatelessWidget {
   final ChatMessage message;
   final ValueChanged<String> onAction;
 
+  static bool _hasRequestInfo(ChatMessage m) =>
+      (m.model ?? '').trim().isNotEmpty ||
+      m.maxTokensSent != null ||
+      m.temperatureSent != null ||
+      m.completionTokens != null ||
+      (m.finishReason ?? '').isNotEmpty;
+
+  /// 本次请求真实生效的生成参数摘要（不是设置里的值，是实际发出去的）。
+  static String _requestInfoText(ChatMessage m) {
+    final parts = <String>[
+      if ((m.model ?? '').trim().isNotEmpty) '模型 ${m.model}',
+      if ((m.apiProvider ?? '').trim().isNotEmpty) '协议 ${m.apiProvider}',
+      if (m.temperatureSent != null)
+        '温度 ${m.temperatureSent!.toStringAsFixed(2)}',
+      if (m.maxTokensSent != null) 'max_tokens ${m.maxTokensSent}',
+      if (m.completionTokens != null) '输出约 ${m.completionTokens} tok',
+      if ((m.finishReason ?? '').isNotEmpty)
+        '结束 ${m.finishReason}${m.truncatedByMaxTokens ? '（被截断）' : ''}',
+    ];
+    return parts.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
@@ -1826,6 +1874,33 @@ class _MessageMenu extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 8),
+                // 本次请求真正发出去的生成参数：用来核对「回复为什么变短 /
+                // 是不是被 max_tokens 截断」。预设会覆盖全局，所以显示实际值。
+                if (!message.isUser && _hasRequestInfo(message)) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.textPrimary.withValues(alpha: .05),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _requestInfoText(message),
+                      style: appText(
+                        9.5,
+                        FontWeight.w400,
+                        message.truncatedByMaxTokens
+                            ? p.amber
+                            : p.textTertiary,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 GridView.count(
                   shrinkWrap: true,
                   padding: EdgeInsets.zero,

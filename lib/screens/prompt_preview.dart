@@ -214,18 +214,67 @@ class _PromptPreviewPageState extends State<PromptPreviewPage> {
     return const JsonEncoder.withIndent('  ').convert(list);
   }
 
-  Map<String, dynamic> _requestParams(AppSettings settings) {
+  /// 会真正放进 HTTP 请求体的字段（按当前供应商的实际协议）。
+  ///
+  /// 注意：`provider` / `max_context` / `token_padding` / `lore_max_tokens`
+  /// 都**不会**发送，它们只在本 App 内决定协议、预算与裁剪。
+  Map<String, dynamic> _sentParams(AppSettings settings) {
     final api = settings.api;
+    switch (api.provider) {
+      case 'anthropic':
+        return {
+          'model': api.model,
+          'max_tokens': api.maxTokens,
+          'temperature': api.temperature,
+          'system': '<角色设定 / 世界书 / 人格等（独立字段）>',
+          'messages': '<历史消息（user/assistant）>',
+          'stream': true,
+        };
+      case 'gemini':
+        return {
+          'contents': '<历史消息（user/model）>',
+          'systemInstruction': {'parts': ['<角色设定 / 世界书 / 人格等>']},
+          'generationConfig': {
+            'temperature': api.temperature,
+            'maxOutputTokens': api.maxTokens,
+          },
+        };
+      default:
+        // OpenAI 兼容协议：openai / deepseek / openrouter / 随想 / 自定义
+        return {
+          'model': api.model,
+          'messages': '<历史消息（含 system）>',
+          'temperature': api.temperature,
+          'max_tokens': api.maxTokens,
+          'stream': true,
+        };
+    }
+  }
+
+  /// 只在本地使用的参数，永远不会出现在请求体里。
+  Map<String, dynamic> _localParams(AppSettings settings) {
+    final api = settings.api;
+    final rawBudget =
+        settings.maxContext - api.maxTokens - settings.tokenPadding;
     return {
-      'model': api.model,
-      'provider': api.provider,
-      'temperature': api.temperature,
-      'max_tokens（最大回复长度）': api.maxTokens,
-      'stream': api.streaming,
+      'provider（只决定协议与鉴权方式）': api.provider,
       'max_context（最大上下文）': settings.maxContext,
-      'token_padding（回复预留）': settings.tokenPadding,
-      'lore_max_tokens（世界书上限）': settings.loreMaxTokens,
+      'token_padding（回复预留/安全余量）': settings.tokenPadding,
+      'lore_max_tokens（世界书上限，0 = 不限）': settings.loreMaxTokens,
+      'prompt 可用预算（= 上下文 − 最大回复 − 预留）':
+          rawBudget < 256 ? 256 : rawBudget,
     };
+  }
+
+  /// 参数来源说明：预设会覆盖温度和最大回复长度。
+  String _paramSourceLabel(AppSettings settings, DemoCharacter character) {
+    final preset = AppStore.instance.presetForCharacter(character);
+    if (preset == null) return '来源：全局设置（未绑定预设）';
+    final tokens = preset.maxTokens > 0
+        ? '最大回复 ${preset.maxTokens}（预设覆盖）'
+        : '最大回复 跟随全局 ${settings.api.maxTokens}';
+    return '来源：预设「${preset.name}」· 温度 ${preset.temperature.toStringAsFixed(2)}'
+        '（预设覆盖）· $tokens';
   }
 
   /// 打开「真实 messages 数组」面板：请求参数 + 可切换截断/全文的 JSON。
@@ -245,8 +294,10 @@ class _PromptPreviewPageState extends State<PromptPreviewPage> {
       child: StatefulBuilder(
         builder: (context, setState) {
           final json = _messagesJson(built, full);
-          final params = const JsonEncoder.withIndent('  ')
-              .convert(_requestParams(settings));
+          final sent = const JsonEncoder.withIndent('  ')
+              .convert(_sentParams(settings));
+          final local = const JsonEncoder.withIndent('  ')
+              .convert(_localParams(settings));
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -254,7 +305,7 @@ class _PromptPreviewPageState extends State<PromptPreviewPage> {
                 children: [
                   Expanded(
                     child: Text(
-                      '请求参数（决定回复是否被截断）',
+                      '实际发送的请求体',
                       style: appText(12, FontWeight.w600, p.textPrimary),
                     ),
                   ),
@@ -266,24 +317,48 @@ class _PromptPreviewPageState extends State<PromptPreviewPage> {
                     height: 30,
                     onTap: () => setState(() => full = !full),
                   ),
-                    ],
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _paramSourceLabel(settings, character),
+                style: appText(10.5, FontWeight.w400, p.textTertiary),
+              ),
+              const SizedBox(height: 8),
+              Glass(
+                radius: 16,
+                blur: 16,
+                shadow: false,
+                padding: const EdgeInsets.all(12),
+                child: SelectionArea(
+                  child: Text(
+                    sent,
+                    style: appText(11.5, FontWeight.w400, p.textSecondary,
+                        height: 1.5),
                   ),
-                  const SizedBox(height: 8),
-                  Glass(
-                    radius: 16,
-                    blur: 16,
-                    shadow: false,
-                    padding: const EdgeInsets.all(12),
-                    child: SelectionArea(
-                      child: Text(
-                        params,
-                        style: appText(11.5, FontWeight.w400, p.textSecondary,
-                            height: 1.5),
-                      ),
-                    ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '仅本地使用（不会发送给服务商）',
+                style: appText(12, FontWeight.w600, p.textPrimary),
+              ),
+              const SizedBox(height: 8),
+              Glass(
+                radius: 16,
+                blur: 16,
+                shadow: false,
+                padding: const EdgeInsets.all(12),
+                child: SelectionArea(
+                  child: Text(
+                    local,
+                    style: appText(11, FontWeight.w400, p.textTertiary,
+                        height: 1.5),
                   ),
-                  const SizedBox(height: 12),
-                  Text(
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
                     'messages 数组${full ? '（全文）' : '（content 仅前 50 字）'}',
                     style: appText(12, FontWeight.w600, p.textPrimary),
                   ),
@@ -324,7 +399,8 @@ class _PromptPreviewPageState extends State<PromptPreviewPage> {
                           onTap: () async {
                             final payload = const JsonEncoder.withIndent('  ')
                                 .convert({
-                              'request': _requestParams(settings),
+                              'request': _sentParams(settings),
+                              'localOnly': _localParams(settings),
                               'messages': [
                                 for (final m in built.messages)
                                   {
@@ -439,9 +515,11 @@ class _PromptPreviewPageState extends State<PromptPreviewPage> {
         ],
       );
     }
-    final settings = store.settings;
+    // 用「聊天实际生效」的设置构建预览：预设会覆盖温度/最大回复长度，
+    // 用全局设置展示会让预览与实际请求不一致。
     final character = _resolveCharacter(store);
     final session = _resolveSession(character);
+    final settings = store.settingsForChat(character);
     final built = PromptBuilder.build(
       character: character,
       session: session,

@@ -47,6 +47,9 @@ class ChatController extends ChangeNotifier {
   bool _summarizing = false;
   DateTime? _generationStartedAt;
   int _promptTokens = 0;
+
+  /// 本次流式回复服务商返回的结束原因（length = 被最大回复长度截断）。
+  String? _finishReason;
   late AppSettings _activeSettings;
 
   String _time() {
@@ -121,22 +124,10 @@ class ChatController extends ChangeNotifier {
     _regenerating = regenerate;
     _continuing = continuation;
     _generationStartedAt = DateTime.now();
-    final baseSettings = AppStore.instance.settings;
-    final preset = AppStore.instance.presetForCharacter(character);
-    // 角色卡可单独指定服务商/模型；未指定时跟随全局。用最新角色对象，避免
-    // 角色页改了供应商后聊天里仍用旧值。
     final latestCharacter =
         AppStore.instance.characterByName(character.name) ?? character;
-    var api = AppStore.instance.apiForCharacter(latestCharacter);
-    if (preset != null) {
-      api = api.copyWith(
-        temperature: preset.temperature,
-        // 预设 maxTokens<=0 表示「跟随全局生成参数」，避免默认预设
-        // 悄悄把回复长度压回 512 导致长回复（含结尾心理描写）被截断。
-        maxTokens: preset.maxTokens > 0 ? preset.maxTokens : api.maxTokens,
-      );
-    }
-    _activeSettings = baseSettings.copyWith(api: api);
+    // 统一生效口径：角色级服务商/模型 + 预设温度与最大回复长度。
+    _activeSettings = AppStore.instance.settingsForChat(latestCharacter);
 
     if (!regenerate && !continuation) {
       final message = ChatMessage(
@@ -168,10 +159,14 @@ class ChatController extends ChangeNotifier {
         settings: _activeSettings,
       );
       _promptTokens = prompt.approxTokens;
+      _finishReason = null;
       final client = LLMClient();
       final stream = client.stream(
         settings: _activeSettings,
         messages: prompt.messages,
+        onFinish: (reason) {
+          if (reason != null && reason.isNotEmpty) _finishReason = reason;
+        },
       );
       _sub = stream.timeout(const Duration(seconds: 180), onTimeout: (sink) {
         sink.addError(TimeoutException('请求超时，请检查网络或 API 地址'));
@@ -208,6 +203,10 @@ class ChatController extends ChangeNotifier {
       message.apiProvider = _activeSettings.api.provider;
       message.promptTokens = _promptTokens;
       message.completionTokens = estimateTokens(message.text);
+      // 记录本次真正发出去的生成参数，便于在聊天信息里核对是否被截断。
+      message.maxTokensSent = _activeSettings.api.maxTokens;
+      message.temperatureSent = _activeSettings.api.temperature;
+      message.finishReason = _finishReason;
       message.durationMs = _generationStartedAt == null
           ? null
           : DateTime.now()
@@ -231,6 +230,10 @@ class ChatController extends ChangeNotifier {
       message.apiProvider = _activeSettings.api.provider;
       message.promptTokens = _promptTokens;
       message.completionTokens = estimateTokens(message.text);
+      // 记录本次真正发出去的生成参数，便于在聊天信息里核对是否被截断。
+      message.maxTokensSent = _activeSettings.api.maxTokens;
+      message.temperatureSent = _activeSettings.api.temperature;
+      message.finishReason = _finishReason;
       message.durationMs = _generationStartedAt == null
           ? null
           : DateTime.now()

@@ -312,6 +312,20 @@ class PromptBuilder {
       final tokens =
           estimateTokens(content) + 4 + includedImages.length * 850;
       if (used + tokens > maxPrompt) {
+        // 连最新一条都放不下时，也至少保留它（截断到剩余预算）：
+        // 否则模型完全看不到用户这句话，容易给出又短又跑偏的回复。
+        if (history.isEmpty) {
+          final room = maxPrompt - used - 4;
+          if (room >= 32) {
+            final runes = content.runes.toList();
+            final keep = room < runes.length ? room : runes.length;
+            final head = String.fromCharCodes(runes.take(keep));
+            history.add({
+              'role': m.isUser ? 'user' : 'assistant',
+              'content': head,
+            });
+          }
+        }
         dropped = i + 1;
         break;
       }

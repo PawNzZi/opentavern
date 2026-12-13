@@ -306,6 +306,23 @@ class AppStore extends ChangeNotifier {
   AppSettings settingsForCharacter(DemoCharacter character) =>
       applyCharacterPersona(settings, character);
 
+  /// 聊天实际使用的完整设置：角色级服务商/模型 + 预设温度/最大回复长度。
+  ///
+  /// 这是**唯一**的生效口径——聊天请求、提示词预览、请求参数面板都必须走它，
+  /// 否则展示值和真正发出去的 body 会不一致（预设 maxTokens>0 时会覆盖全局）。
+  AppSettings settingsForChat(DemoCharacter character) {
+    var api = apiForCharacter(character);
+    final preset = presetForCharacter(character);
+    if (preset != null) {
+      api = api.copyWith(
+        temperature: preset.temperature,
+        // 预设 maxTokens<=0 表示跟随全局。
+        maxTokens: preset.maxTokens > 0 ? preset.maxTokens : api.maxTokens,
+      );
+    }
+    return settings.copyWith(api: api);
+  }
+
   PromptPreset? presetForCharacter(DemoCharacter character) {
     if (character.preset.trim().isNotEmpty) {
       for (final preset in presets) {

@@ -26,12 +26,14 @@ class _FakeClient extends LLMClient {
     required List<Map<String, dynamic>> messages,
     void Function(int inputTokens, int outputTokens)? onUsage,
     bool Function()? shouldAbort,
+    void Function(String? finishReason)? onFinish,
   }) async* {
     calls.add(messages);
     if (throwError) {
       throw LLMException('模拟失败', statusCode: statusCode);
     }
     if (onUsage != null) onUsage(100, 50);
+    onFinish?.call('stop');
     yield reply;
   }
 }

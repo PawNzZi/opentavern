@@ -55,6 +55,9 @@ class ChatMessage {
     this.bookmarked = false,
     int? createdAt,
     List<ChatAttachment>? attachments,
+    this.maxTokensSent,
+    this.temperatureSent,
+    this.finishReason,
   })  : swipes = swipes ?? [text],
         attachments = attachments ?? [],
         createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch;
@@ -77,6 +80,22 @@ class ChatMessage {
   final int createdAt;
   final List<ChatAttachment> attachments;
 
+  /// 本次请求真正发给服务商的 `max_tokens`（预设可能覆盖全局，必须记录实际值）。
+  int? maxTokensSent;
+
+  /// 本次请求真正使用的温度。
+  double? temperatureSent;
+
+  /// 服务商返回的结束原因：`stop` / `length` / `max_tokens` / `content_filter` …
+  /// `length`/`max_tokens` 表示回复被最大回复长度截断。
+  String? finishReason;
+
+  /// 是否因为 max_tokens 被截断（不同厂商用词不同）。
+  bool get truncatedByMaxTokens {
+    final r = (finishReason ?? '').toLowerCase();
+    return r == 'length' || r == 'max_tokens' || r == 'max_output_tokens';
+  }
+
   bool get hasSwipes => swipes.length > 1;
 
   String get currentSwipe =>
@@ -96,6 +115,9 @@ class ChatMessage {
     bool? hidden,
     bool? bookmarked,
     List<ChatAttachment>? attachments,
+    int? maxTokensSent,
+    double? temperatureSent,
+    String? finishReason,
   }) {
     return ChatMessage(
       id: id,
@@ -109,6 +131,9 @@ class ChatMessage {
       promptTokens: promptTokens ?? this.promptTokens,
       completionTokens: completionTokens ?? this.completionTokens,
       durationMs: durationMs ?? this.durationMs,
+      maxTokensSent: maxTokensSent ?? this.maxTokensSent,
+      temperatureSent: temperatureSent ?? this.temperatureSent,
+      finishReason: finishReason ?? this.finishReason,
       swipes: swipes ?? List.of(this.swipes),
       swipeIndex: swipeIndex ?? this.swipeIndex,
       hidden: hidden ?? this.hidden,
@@ -130,6 +155,9 @@ class ChatMessage {
         'promptTokens': promptTokens,
         'completionTokens': completionTokens,
         'durationMs': durationMs,
+        'maxTokensSent': maxTokensSent,
+        'temperatureSent': temperatureSent,
+        'finishReason': finishReason,
         'swipes': swipes,
         'swipeIndex': swipeIndex,
         'hidden': hidden,
@@ -151,6 +179,9 @@ class ChatMessage {
       promptTokens: (json['promptTokens'] as num?)?.toInt(),
       completionTokens: (json['completionTokens'] as num?)?.toInt(),
       durationMs: (json['durationMs'] as num?)?.toInt(),
+      maxTokensSent: (json['maxTokensSent'] as num?)?.toInt(),
+      temperatureSent: (json['temperatureSent'] as num?)?.toDouble(),
+      finishReason: json['finishReason']?.toString(),
       swipes: (json['swipes'] as List?)?.map((e) => e.toString()).toList(),
       swipeIndex: (json['swipeIndex'] as num?)?.toInt() ??
           (json['swipe_id'] as num?)?.toInt() ??

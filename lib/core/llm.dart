@@ -28,6 +28,7 @@ class LLMClient {
     required List<Map<String, dynamic>> messages,
     void Function(int inputTokens, int outputTokens)? onUsage,
     bool Function()? shouldAbort,
+    void Function(String? finishReason)? onFinish,
   }) async* {
     final api = settings.api;
     if (api.baseUrl.trim().isEmpty || api.model.trim().isEmpty) {
@@ -37,14 +38,14 @@ class LLMClient {
     switch (api.provider) {
       case 'anthropic':
         source = _anthropic(api, messages,
-            onUsage: onUsage, shouldAbort: shouldAbort);
+            onUsage: onUsage, shouldAbort: shouldAbort, onFinish: onFinish);
       case 'gemini':
         source = _gemini(api, messages,
-            onUsage: onUsage, shouldAbort: shouldAbort);
+            onUsage: onUsage, shouldAbort: shouldAbort, onFinish: onFinish);
       default:
         // openai / deepseek / openrouter / suixiang / custom 都走 OpenAI 兼容协议。
         source = _openAI(api, messages,
-            onUsage: onUsage, shouldAbort: shouldAbort);
+            onUsage: onUsage, shouldAbort: shouldAbort, onFinish: onFinish);
     }
     if (api.streaming) {
       yield* source;
@@ -172,6 +173,7 @@ class LLMClient {
     List<Map<String, dynamic>> messages, {
     void Function(int inputTokens, int outputTokens)? onUsage,
     bool Function()? shouldAbort,
+    void Function(String? finishReason)? onFinish,
   }) async* {
     final client = http.Client();
     try {
@@ -229,7 +231,12 @@ class LLMClient {
         }
         final choices = decoded?['choices'];
         if (choices is! List || choices.isEmpty) continue;
-        final delta = choices.first['delta'];
+        final choice = choices.first;
+        final reason = choice is Map ? choice['finish_reason'] : null;
+        if (reason is String && reason.isNotEmpty) {
+          onFinish?.call(reason);
+        }
+        final delta = choice is Map ? choice['delta'] : null;
         final content = delta is Map ? delta['content'] : null;
         if (content is String && content.isNotEmpty) yield content;
       }
@@ -243,6 +250,7 @@ class LLMClient {
     List<Map<String, dynamic>> messages, {
     void Function(int inputTokens, int outputTokens)? onUsage,
     bool Function()? shouldAbort,
+    void Function(String? finishReason)? onFinish,
   }) async* {
     if (api.apiKey.trim().isEmpty) {
       throw LLMException('Claude 需要在设置中填写 API Key');
@@ -312,6 +320,9 @@ class LLMClient {
             final out = (usage['output_tokens'] as num?)?.toInt() ?? 0;
             if (out > 0) outputTokens = out;
           }
+          final delta = decoded['delta'];
+          final stop = delta is Map ? delta['stop_reason'] : null;
+          if (stop is String && stop.isNotEmpty) onFinish?.call(stop);
         } else if (type == 'content_block_delta') {
           final delta = decoded['delta'];
           final text = delta is Map ? delta['text'] : null;
@@ -331,6 +342,7 @@ class LLMClient {
     List<Map<String, dynamic>> messages, {
     void Function(int inputTokens, int outputTokens)? onUsage,
     bool Function()? shouldAbort,
+    void Function(String? finishReason)? onFinish,
   }) async* {
     if (api.apiKey.trim().isEmpty) {
       throw LLMException('Gemini 需要在设置中填写 API Key');
@@ -398,7 +410,13 @@ class LLMClient {
         }
         final candidates = decoded['candidates'];
         if (candidates is! List || candidates.isEmpty) continue;
-        final content = candidates.first['content'];
+        final candidate = candidates.first;
+        final finish = candidate is Map ? candidate['finishReason'] : null;
+        if (finish is String && finish.isNotEmpty) {
+          // Gemini 用 MAX_TOKENS 表示被输出上限截断，统一映射成 max_tokens。
+          onFinish?.call(finish.toUpperCase() == 'MAX_TOKENS' ? 'max_tokens' : finish);
+        }
+        final content = candidate is Map ? candidate['content'] : null;
         final parts = content is Map ? content['parts'] : null;
         if (parts is List) {
           for (final part in parts.whereType<Map>()) {
